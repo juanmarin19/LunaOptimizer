@@ -190,6 +190,13 @@ public partial class HomeView : UserControl
             : "Smart Boost desactivado.");
     }
 
+    /// <summary>Lo llama el menú de la bandeja: mismo boost que el botón "Mejorar".</summary>
+    public void OptimizarAhora()
+    {
+        try { BtnBoost_Click(this, new RoutedEventArgs()); }
+        catch (Exception ex) { AppLog.Error(ex, "optimizar desde bandeja"); }
+    }
+
     private async void BtnBoost_Click(object sender, RoutedEventArgs e)
     {
         BtnBoost.IsEnabled = false;

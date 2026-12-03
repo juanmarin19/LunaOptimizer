@@ -47,9 +47,15 @@ public partial class MainWindow : Window
     private bool _smartBusy;
     private DateTime _ultimoSmart = DateTime.MinValue;
 
+    // --- Bandeja del sistema ---
+    private System.Windows.Forms.NotifyIcon? _tray;
+    private bool _saliendo;
+    private bool _avisoBandejaMostrado;
+
     public MainWindow()
     {
         InitializeComponent();
+        InitTray();
 
         Host.Content = Home;
         // CULTURA_DBG
@@ -98,7 +104,11 @@ public partial class MainWindow : Window
 
     private void BtnMin_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
-    private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
+    private void BtnClose_Click(object sender, RoutedEventArgs e)
+    {
+        if (SettingsStore.Current.CerrarATray && !App.ApagandoSistema) OcultarEnBandeja(true);
+        else { _saliendo = true; Close(); }
+    }
 
     private void BtnTheme_Click(object sender, RoutedEventArgs e) => ThemeManager.Toggle();
 
@@ -151,8 +161,18 @@ public partial class MainWindow : Window
     /// </summary>
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        // La X no cierra: esconde en la bandeja (PC Manager hace lo mismo).
+        // Al apagar Windows o al elegir "Salir" del menu, si cierra de verdad.
+        if (!_saliendo && !App.ApagandoSistema && SettingsStore.Current.CerrarATray)
+        {
+            e.Cancel = true;
+            OcultarEnBandeja(true);
+            return;
+        }
+
         base.OnClosing(e);
         App.Cerrando = true;
+        DisposeTray();
         Environment.Exit(0);
     }
 
@@ -296,6 +316,135 @@ public partial class MainWindow : Window
         if (Host is null) return;
         Show(Settings);
         Settings.Refresh();
+    }
+
+
+    // ===================== Bandeja del sistema =====================
+
+    private void InitTray()
+    {
+        try
+        {
+            var ico = CargarIconoBandeja();
+            if (ico is null) return;
+
+            _tray = new System.Windows.Forms.NotifyIcon
+            {
+                Icon = ico,
+                Text = "LunaOptimizer",
+                Visible = true,
+                ContextMenuStrip = CrearMenuBandeja(),
+            };
+            _tray.MouseClick += (_, e) =>
+            {
+                if (e.Button == System.Windows.Forms.MouseButtons.Left) MostrarDesdeBandeja();
+            };
+            _tray.DoubleClick += (_, _) => MostrarDesdeBandeja();
+        }
+        catch (Exception ex) { AppLog.Error(ex, "bandeja del sistema"); }
+    }
+
+    private System.Windows.Forms.ContextMenuStrip CrearMenuBandeja()
+    {
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+
+        var abrir = new System.Windows.Forms.ToolStripMenuItem("Abrir LunaOptimizer");
+        abrir.Font = new System.Drawing.Font(abrir.Font, System.Drawing.FontStyle.Bold);
+        abrir.Click += (_, _) => MostrarDesdeBandeja();
+
+        var optimizar = new System.Windows.Forms.ToolStripMenuItem("Optimizar ahora");
+        optimizar.Click += (_, _) =>
+        {
+            MostrarDesdeBandeja();
+            NavHome.IsChecked = true;
+            Home.OptimizarAhora();
+        };
+
+        var salir = new System.Windows.Forms.ToolStripMenuItem("Salir");
+        salir.Click += (_, _) => SalirDeVerdad();
+
+        menu.Items.Add(abrir);
+        menu.Items.Add(optimizar);
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add(salir);
+        return menu;
+    }
+
+    /// <summary>Icono de la bandeja: el .ico embebido del proyecto (o el del exe).</summary>
+    private static System.Drawing.Icon? CargarIconoBandeja()
+    {
+        try
+        {
+            var s = System.Windows.Application
+                .GetResourceStream(new Uri("pack://application:,,,/LunaOptimizer.ico"))?.Stream;
+            if (s is not null) return new System.Drawing.Icon(s);
+        }
+        catch { }
+
+        try
+        {
+            string? exe = Environment.ProcessPath;
+            return exe is null ? null : System.Drawing.Icon.ExtractAssociatedIcon(exe);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Muestra, restaura y enfoca la ventana (desde el icono o de otra instancia).</summary>
+    public void MostrarDesdeBandeja()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(MostrarDesdeBandeja));
+            return;
+        }
+        try
+        {
+            Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            // Topmost ida y vuelta: fuerza el foco aunque Windows lo niegue.
+            Topmost = true;
+            Topmost = false;
+            Focus();
+        }
+        catch (Exception ex) { AppLog.Error(ex, "mostrar desde bandeja"); }
+    }
+
+    private void OcultarEnBandeja(bool avisar)
+    {
+        Hide();
+        if (avisar && !_avisoBandejaMostrado && _tray is not null)
+        {
+            _avisoBandejaMostrado = true;
+            try
+            {
+                _tray.ShowBalloonTip(4000, "LunaOptimizer",
+                    "Sigue ejecutándose en la bandeja del sistema. Un clic en el icono la vuelve a abrir.",
+                    System.Windows.Forms.ToolTipIcon.Info);
+            }
+            catch { }
+        }
+    }
+
+    private void SalirDeVerdad()
+    {
+        _saliendo = true;
+        DisposeTray();
+        Close();
+    }
+
+    private void DisposeTray()
+    {
+        try
+        {
+            if (_tray is not null)
+            {
+                _tray.Visible = false;
+                _tray.Dispose();
+                _tray = null;
+            }
+        }
+        catch { }
     }
 
     /// <summary>

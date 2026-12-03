@@ -15,8 +15,17 @@ public partial class App : Application
     /// algunos modulos nativos lanzan al descargarse de la memoria).
     internal static volatile bool Cerrando;
 
+    /// <summary>true mientras Windows se está apagando/reiniciando: en ese caso el
+    /// cierre NO se cancela para no bloquear el apagado del equipo.</summary>
+    internal static volatile bool ApagandoSistema;
+
     private const string NombreMutex = "LunaOptimizer_InstanciaUnica";
+    /// <summary>Evento con el que una segunda instancia pide a la que ya corre que
+    /// muestre su ventana (aunque esté escondida en la bandeja).</summary>
+    private const string NombreEventoMostrar = "LunaOptimizer_Mostrar";
     private Mutex? _instanceMutex;
+    private EventWaitHandle? _eventoMostrar;
+    private Thread? _hiloMostrar;
 
     public App()
     {
@@ -33,6 +42,7 @@ public partial class App : Application
         }
         catch { }
 
+        SessionEnding += (_, _) => ApagandoSistema = true;
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandled;
         TaskScheduler.UnobservedTaskException += OnUnobservedTask;
@@ -46,10 +56,12 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         ThemeManager.Init();
-
         if (!TomarMutex())
         {
-            if (EnfocarExistente(1500)) { Shutdown(); return; }
+            // Puede estar viva pero escondida en la bandeja: se le pide por evento
+            // que muestre su ventana (MainWindowHandle es 0 si está oculta).
+            if (SenalarMostrar(2500)) { Environment.Exit(0); }
+            if (EnfocarExistente(800)) { Environment.Exit(0); }
 
             CerrarInstanciasSinVentana();
             bool logrado = false;
@@ -58,10 +70,72 @@ public partial class App : Application
                 Thread.Sleep(200);
                 logrado = TomarMutex();
             }
-            if (!logrado) { Shutdown(); return; }
+            if (!logrado) { Environment.Exit(0); }
         }
-
         base.OnStartup(e);
+        IniciarEscuchaMostrar();
+    }
+
+    /// <summary>
+    /// Pide a la instancia que ya corre que muestre su ventana y espera hasta
+    /// esperaMs a que aparezca. Devuelve true si la ventana quedó visible.
+    /// </summary>
+    private static bool SenalarMostrar(int esperaMs)
+    {
+        try
+        {
+            if (!EventWaitHandle.TryOpenExisting(NombreEventoMostrar, out var ev))
+                return false;
+            using (ev) ev.Set();
+        }
+        catch { return false; }
+
+        var limite = DateTime.UtcNow.AddMilliseconds(esperaMs);
+        while (DateTime.UtcNow < limite)
+        {
+            foreach (var p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    try
+                    {
+                        if (!p.ProcessName.StartsWith("LunaOptimizer", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (p.MainWindowHandle != IntPtr.Zero) return true;
+                    }
+                    catch { }
+                }
+            }
+            Thread.Sleep(200);
+        }
+        return false;
+    }
+
+    /// <summary>Hilo que escucha el evento de "mostrame" de una segunda instancia.</summary>
+    private void IniciarEscuchaMostrar()
+    {
+        try
+        {
+            _eventoMostrar = new EventWaitHandle(false, EventResetMode.AutoReset, NombreEventoMostrar);
+            _hiloMostrar = new Thread(() =>
+            {
+                while (true)
+                {
+                    try { _eventoMostrar.WaitOne(); } catch { return; }
+                    try
+                    {
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (MainWindow is MainWindow mw) mw.MostrarDesdeBandeja();
+                            else if (Windows.Count > 0 && Windows[0] is MainWindow w) w.MostrarDesdeBandeja();
+                        }));
+                    }
+                    catch { }
+                }
+            })
+            { IsBackground = true, Name = "LunaOptimizer mostrar" };
+            _hiloMostrar.Start();
+        }
+        catch (Exception ex) { AppLog.Error(ex, "escucha bandeja"); }
     }
 
     /// Toma el mutex de instancia unica. Devuelve false si otra instancia lo tiene.

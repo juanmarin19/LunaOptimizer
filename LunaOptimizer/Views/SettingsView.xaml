@@ -97,6 +97,24 @@
             </Grid>
         </Border>
 
+        <!-- ===== Bandeja del sistema ===== -->
+        <Border Style="{StaticResource Card}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                    <TextBlock Text="Quedarse en la bandeja" FontSize="12.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource B_Text}"/>
+                    <TextBlock Text="Al cerrar, la app sigue en el cajón de iconos del sistema y se reabre con un clic."
+                               Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+                <CheckBox Grid.Column="1" x:Name="ChkBandera" Style="{StaticResource Switch}"
+                          VerticalAlignment="Center" Click="ChkBandera_Click"/>
+            </Grid>
+        </Border>
+
         <!-- ===== Datos ===== -->
         <Border Style="{StaticResource Card}">
             <StackPanel>

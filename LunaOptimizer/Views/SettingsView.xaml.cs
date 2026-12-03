@@ -29,6 +29,7 @@ public partial class SettingsView : UserControl
         ChkOscuro.IsChecked = ThemeManager.Oscuro;
         ChkSmart.IsChecked = cfg.SmartBoost;
         ChkInicio.IsChecked = StartupService.AutoStartPropio;
+        ChkBandera.IsChecked = cfg.CerrarATray;
         PanelUmbrales.IsEnabled = cfg.SmartBoost;
         PanelUmbrales.Opacity = cfg.SmartBoost ? 1 : 0.55;
         TxtRamUmbral.Text = $"{cfg.SmartBoostRamPct}%";
@@ -75,6 +76,17 @@ public partial class SettingsView : UserControl
             _status("No se pudo cambiar el inicio automatico.");
         }
         else _status(on ? "LunaOptimizer se abrirá con Windows." : "LunaOptimizer ya no se abrirá solo.");
+    }
+
+    private void ChkBandera_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cargando) return;
+        var cfg = SettingsStore.Current;
+        cfg.CerrarATray = ChkBandera.IsChecked == true;
+        SettingsStore.Save();
+        _status(cfg.CerrarATray
+            ? "Al cerrar, LunaOptimizer seguirá en la bandeja."
+            : "Al cerrar, LunaOptimizer se cerrará del todo.");
     }
 
     private void RamMenos_Click(object sender, RoutedEventArgs e) => AjustarRam(-5);

@@ -1,18 +1,12 @@
 # LunaOptimizer ⚡
 
-> **v3.0 — reescritura en Rust.** La app ahora es un binario nativo (egui, sin .NET ni WebView)
-> que vive en [`rust/`](rust/README.md): misma interfaz, bandeja del sistema y limpieza en paralelo
-> (~400 ms para 1-2 GB). El proyecto WPF de la raíz queda como referencia de la v2.4.1.
->
-> ```bash
-> cd rust && cargo build --release   # target/release/LunaOptimizer.exe
-> ```
-
 Optimizador de PC para **Windows 10/11** con una interfaz calcada a _Microsoft PC Manager_:
 ventana compacta de 456×664, rail lateral con iconos, tarjetas blancas y un único botón
 grande para mejorar el rendimiento.
 
 - **Sin instalación**: un `.exe` único y autocontenido (no hace falta tener .NET instalado).
+- **Bandeja del sistema**: al cerrar queda en el cajón de iconos de Windows y se reabre con un clic
+  (o con "Optimizar ahora" / "Salir" desde su menú).
 - **Todo en español**, sin telemetría, sin anuncios, sin cuentas.
 - Tema **claro u oscuro**; en el primer arranque sigue la preferencia de Windows.
 - Motor de limpieza basado en [FluentCleaner](https://github.com/builtbybel/FluentCleaner) (MIT)

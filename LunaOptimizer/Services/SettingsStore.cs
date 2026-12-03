@@ -17,6 +17,8 @@ public class AppSettings
     public int SmartBoostRamPct { get; set; } = 90;
     public int SmartBoostTempMB { get; set; } = 1024;
     public bool IniciarConWindows { get; set; }
+    /// <summary>Al cerrar la ventana, quedarse en la bandeja del sistema en vez de salir.</summary>
+    public bool CerrarATray { get; set; } = true;
     /// <summary>Ultima revisión de salud (texto ISO 8601) para la tarjeta del Inicio.</summary>
     public string? UltimaRevision { get; set; }
     public int UltimaPuntuacion { get; set; } = -1;
