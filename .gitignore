@@ -17,3 +17,4 @@ AppPackages/
 BundleArtifacts/
 out/
 app.test.manifest
+dist/LunaOptimizer.exe
