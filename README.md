@@ -342,6 +342,16 @@ dotnet publish .\LunaOptimizer\LunaOptimizer.csproj -c Release -r win-x64 `
 Todo el código va dentro del repo (incluidos `FluentCleaner.Core` y `Winapp2.ini`):
 **no hay submódulos**, un `git clone` normal ya compila.
 
+### Diagnóstico de rendimiento
+
+```
+LunaOptimizer.exe --bench
+```
+
+Mide los tres caminos calientes (medir temporales, limpiarlos y el boost de RAM) sin abrir la
+ventana y deja el resultado en `%TEMP%\luna_bench.txt`; el detalle por etapa queda en
+`%LOCALAPPDATA%\LunaOptimizer\boost.log`.
+
 ### Estructura
 
 ```
