@@ -300,15 +300,7 @@ public partial class HomeView : UserControl
 
     private async void BtnQuickClean_Click(object sender, RoutedEventArgs e)
     {
-        var answer = MessageBox.Show(
-            "Limpieza rapida: como un reinicio, sin reiniciar.\n\n" +
-            "  · Se cierran tus aplicaciones abiertas (navegador, Discord...)\n" +
-            "  · Se borran temporales, caches y la DNS\n" +
-            "  · Se libera la memoria RAM\n\n" +
-            "Lo que no hayas guardado en las apps se pierde. ¿Continuar?",
-            "Limpieza rapida", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-        if (answer != MessageBoxResult.Yes) return;
-
+        // Sin confirmacion: el boton "Limpiar" ejecuta la limpieza rapida directo.
         BtnQuickClean.IsEnabled = false;
         BtnBoost.IsEnabled = false;
         BarAct.Visibility = Visibility.Visible;
