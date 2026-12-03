@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using LunaOptimizer.Services;
@@ -48,6 +49,28 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += OnUnobservedTask;
     }
 
+    /// Mide los tres caminos calientes y deja el resultado en %TEMP%\luna_bench.txt
+    private static void EjecutarBench()
+    {
+        var linea = new System.Text.StringBuilder();
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var (f, b) = TempCleaner.MeasureTemp();
+            linea.AppendLine($"medir_temp_ms={sw.ElapsedMilliseconds} archivos={f} bytes={b}");
+
+            sw.Restart();
+            var r = TempCleaner.Limpiar(null, CancellationToken.None, null);
+            linea.AppendLine($"limpiar_ms={sw.ElapsedMilliseconds} borrados={r.FilesDeleted} liberados={r.BytesFreed} errores={r.Errors}");
+
+            sw.Restart();
+            var boost = MemoryBoost.Boost();
+            linea.AppendLine($"boost_ms={sw.ElapsedMilliseconds} recortados={boost.trimmed} ganado_mb={boost.gainedMB} uso_antes={boost.usoAntesMB} uso_despues={boost.usoDespuesMB}");
+        }
+        catch (Exception ex) { linea.AppendLine("error: " + ex); }
+        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "luna_bench.txt"), linea.ToString()); } catch { }
+    }
+
     /// Instancia unica CON red de seguridad. Si ya hay otra LunaOptimizer con
     /// ventana, se la enfoca y esta sale. Si la que existe NO tiene ninguna ventana
     /// quedo "zombi" porque su cierre anterior fallo; ver OnClosing de MainWindow),
@@ -55,6 +78,14 @@ public partial class App : Application
     /// siempre: el mutex seguia tomado y cada intento salia en silencio.
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Modo de medicion (soporte/pruebas): limpia y anota cuanto tarda, sin abrir la ventana.
+        if (e.Args.Any(a => a.Equals("--bench", StringComparison.OrdinalIgnoreCase)))
+        {
+            EjecutarBench();
+            Environment.Exit(0);
+            return;
+        }
+
         ThemeManager.Init();
         if (!TomarMutex())
         {

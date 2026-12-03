@@ -53,16 +53,27 @@ public static class TempCleaner
         if (_medidaFecha != default && (DateTime.UtcNow - _medidaFecha) < TimeSpan.FromSeconds(20))
             return _medida;
 
-        int files = 0; long bytes = 0;
+        // La enumeracion (readdir) es barata; el costo es el stat por archivo.
+        // Se juntan las rutas y se miden en paralelo: con 30.000 temporales la
+        // tarjeta de Inicio pasa de segundos a decimas.
+        var rutas = new List<string>(1024);
         foreach (var dir in TempDirs())
         {
             if (!Directory.Exists(dir)) continue;
-            foreach (var f in SafeEnumerateFiles(dir))
+            rutas.AddRange(SafeEnumerateFiles(dir));
+        }
+        int files = 0; long bytes = 0;
+        Parallel.ForEach(rutas,
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 4, 16) },
+            f =>
             {
                 long len = SizeOf(f);
-                if (len > 0) { files++; bytes += len; }
-            }
-        }
+                if (len > 0)
+                {
+                    Interlocked.Increment(ref files);
+                    Interlocked.Add(ref bytes, len);
+                }
+            });
         _medida = (files, bytes);
         _medidaFecha = DateTime.UtcNow;
         return _medida;
@@ -240,7 +251,7 @@ public static class TempCleaner
 
         // Se borra en lotes: la enumeracion queda en un solo hilo (pila, sin
         // bloqueos) y el trabajo de red/antivirus se reparte entre varios.
-        var lote = new List<string>(2048);
+        var lote = new List<string>(8192);
         int aviso = 0;
 
         void Borrar(string f)
@@ -292,7 +303,7 @@ public static class TempCleaner
                 foreach (var f in EnumerarArchivos(dir))
                 {
                     lote.Add(f);
-                    if (lote.Count < 2048) continue;
+                    if (lote.Count < 8192) continue;
                     Parallel.ForEach(lote, opciones, Borrar);
                     lote.Clear();
                     if (token.IsCancellationRequested) break;
@@ -392,6 +403,10 @@ public static class TempCleaner
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool DeleteFileW(string ruta);
+
+    /// Vacia la cache del resolver DNS (lo mismo que "ipconfig /flushdns").
+    [DllImport("dnsapi.dll")]
+    private static extern bool DnsFlushResolverCache();
 
     private readonly record struct MetaDatos(bool Ok, long Tamano, FileAttributes Atributos, DateTime EscrituraUtc);
 

@@ -4,12 +4,14 @@ using System.Runtime.InteropServices;
 
 namespace LunaOptimizer.Services;
 
-/// Memoria en 3 etapas, misma idea que RAMMap/CleanMem (codigo propio MIT,
+/// Memoria en etapas, misma idea que RAMMap/CleanMem (codigo propio MIT,
 /// no copiado de GPL):
-///   1) EmptyWorkingSet por proceso (working set -> standby)
-///   2) lista modificada al pagefile (modified -> standby)
+///   1) EmptyWorkingSet por proceso, EN PARALELO (working set -> standby)
+///   2) working sets del sistema
 ///   3) standby -> libre, lo que Task Manager cuenta como RAM libre
-/// Medicion real de la RAM "en uso" (total - disponible) antes y despues.
+///   4) cache de archivos
+/// La lista modificada (volcar paginas sucias a disco) quedo apagada por
+/// defecto: medi 3 s en un SSD y no libera RAM visible, solo I/O.
 public static class MemoryBoost
 {
     [DllImport("psapi.dll")]
@@ -62,6 +64,10 @@ public static class MemoryBoost
         public int Attributes;
     }
 
+    /// Volcar la lista modificada a disco. Apagado: cuesta segundos de I/O y no
+    /// se traduce en RAM libre (el kernel escribe esas paginas solo).
+    public static bool VolcarListaModificada { get; set; }
+
     public static (int trimmed, long gainedMB, long usoAntesMB, long usoDespuesMB, string log, bool multimedia) Boost(bool forzar = false)
     {
         var (totalBefore, freeBefore) = ProcessService.GetMemory();
@@ -69,7 +75,7 @@ public static class MemoryBoost
         int trimmed = 0;
         var log = new System.Text.StringBuilder();
 
-        // No interrumpir multimedia. Purgar la lista standby, vaciar los working sets
+        // No interrumpir multimedia: purgar la lista standby, vaciar los working sets
         // de TODO el sistema o tirar la cache de archivos mientras se ve un video (o
         // se juega) deja al reproductor sin memoria ni cache: tiene que releer todo de
         // disco -> tirones y, con decodificacion por hardware, cuelgues. Igual que PC
@@ -82,64 +88,69 @@ public static class MemoryBoost
             return (0, 0, usoAntes, usoAntes, log.ToString(), true);
         }
 
-        foreach (var p in Process.GetProcesses())
+        // Etapa 1 EN PARALELO: antes era un proceso por vez con 3 syscalls cada uno
+        // (300+ procesos en un equipo cargado). El kernel serializa lo que necesita;
+        // el resto se reparte entre hilos.
+        var reloj = System.Diagnostics.Stopwatch.StartNew();
+        var opciones = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount * 2, 4, 16)
+        };
+        Parallel.ForEach(Process.GetProcesses(), opciones, p =>
         {
             try
             {
-                if (p.Id == Environment.ProcessId) continue;
+                if (p.Id == Environment.ProcessId) return;
                 // lista compartida con la pestana de procesos (dwm, csrss, svchost, ...)
-                if (ProcessService.IsProtected(p.ProcessName, p.Id)) continue;
+                if (ProcessService.IsProtected(p.ProcessName, p.Id)) return;
                 if (EmptyWorkingSet(p.Handle))
                 {
                     // Capping: sin esto el kernel recarga las paginas en cuanto
                     // la app toca esa memoria y el boost no se nota.
                     SetProcessWorkingSetSize(p.Handle, new IntPtr(-1), new IntPtr(-1));
-                    trimmed++;
+                    Interlocked.Increment(ref trimmed);
                 }
             }
             catch { }
             finally { try { p.Dispose(); } catch { } }
-        }
+        });
 
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
+        log.AppendLine($"Etapa 1 working set: {trimmed} procesos recortados ({reloj.ElapsedMilliseconds} ms)");
+        reloj.Restart();
 
-        log.AppendLine($"Etapa 1 working set: {trimmed} procesos recortados");
-
-        // Las etapas 2..4 necesitan SeProfileSingleProcessPrivilege; sin ella
+        // Las etapas del kernel necesitan SeProfileSingleProcessPrivilege; sin ella
         // (app no elevada) se continuan igual y solo se informa el fallo.
         bool privilegio = HabilitarPrivilegio(SeProfileSingleProcess);
+        // SetSystemFileCacheSize necesita SeIncreaseQuotaPrivilege (sin el, la
+        // etapa 5 falla siempre y se pierde 0,5-2 GB de cache de archivos).
+        HabilitarPrivilegio("SeIncreaseQuotaPrivilege");
         string tag = privilegio ? "" : " (sin privilegio)";
-        Thread.Sleep(100);
 
-        // Etapa 2: lista modificada (paginas sucias -> escritas -> standby).
-        var (ok2, st2) = EjecutarComando(MemoryFlushModifiedList);
-        log.AppendLine($"Etapa 2 lista modificada: {(ok2 ? "OK" : $"fallo NTSTATUS=0x{st2:X8}")}{tag}");
-
-        Thread.Sleep(100);
+        // Etapa 2 (opcional): lista modificada (paginas sucias -> escritas -> standby).
+        if (VolcarListaModificada)
+        {
+            var (ok2, st2) = EjecutarComando(MemoryFlushModifiedList);
+            log.AppendLine($"Etapa 2 lista modificada: {(ok2 ? "OK" : $"fallo NTSTATUS=0x{st2:X8}")}{tag} ({reloj.ElapsedMilliseconds} ms)");
+            reloj.Restart();
+        }
 
         // Etapa 3: working sets DEL SISTEMA (dwm, csrss, svchost...): es la
         // lista que esta app no puede tocar por nombre porque son criticos.
-        // En 16 GB son varios cientos de MB que un EmptyWorkingSet por proceso
-        // no alcanza porque el kernel solo vacia lo que puede tocar.
         var (ok3, st3) = EjecutarComando(MemoryEmptyWorkingSets);
-        log.AppendLine($"Etapa 3 working sets del sistema: {(ok3 ? "OK" : $"fallo NTSTATUS=0x{st3:X8}")}{tag}");
-
-        Thread.Sleep(100);
+        log.AppendLine($"Etapa 3 working sets del sistema: {(ok3 ? "OK" : $"fallo NTSTATUS=0x{st3:X8}")}{tag} ({reloj.ElapsedMilliseconds} ms)");
+        reloj.Restart();
 
         // Etapa 4: standby -> libre (lo que Task Manager cuenta como RAM libre).
         var (ok4, st4) = EjecutarComando(MemoryPurgeStandbyList);
-        log.AppendLine($"Etapa 4 standby -> libre: {(ok4 ? "OK" : $"fallo NTSTATUS=0x{st4:X8}")}{tag}");
+        log.AppendLine($"Etapa 4 standby -> libre: {(ok4 ? "OK" : $"fallo NTSTATUS=0x{st4:X8}")}{tag} ({reloj.ElapsedMilliseconds} ms)");
+        reloj.Restart();
 
-        Thread.Sleep(100);
-
-        // Etapa 5: cache de archivos del sistema. En equipos con mucho I/O es
-        // 1-2 GB. API documentada; -1/-1 = sin limites (vacia la cache).
+        // Etapa 5: cache de archivos del sistema. API documentada; -1/-1 = sin limites.
         bool ok5 = SetSystemFileCacheSize(new IntPtr(-1), new IntPtr(-1), 0);
-        log.AppendLine($"Etapa 5 cache de archivos: {(ok5 ? "OK" : "no soportada/fallo")}{tag}");
+        log.AppendLine($"Etapa 5 cache de archivos: {(ok5 ? "OK" : "no soportada/fallo")}{tag} ({reloj.ElapsedMilliseconds} ms)");
 
-        // Re-leer despues de TODAS las etapas.
+        // Re-leer despues de TODAS las etapas. (Sin GC.Collect: forzar un GC de
+        // nuestro propio heap no devuelve RAM del sistema y costaba 100-300 ms.)
         var (totalAfter, freeAfter) = ProcessService.GetMemory();
         long gained = Math.Max(0, freeAfter - freeBefore);
         long usoDespues = Math.Max(0, totalAfter - freeAfter);
@@ -150,7 +161,7 @@ public static class MemoryBoost
         return (trimmed, gained, usoAntes, usoDespues, log.ToString(), false);
     }
 
-    /// Deja constancia de las 3 etapas en %LocalAppData%\LunaOptimizer\boost.log
+    /// Deja constancia de las etapas en %LocalAppData%\LunaOptimizer\boost.log
     /// (igual que tema.log: sirve para comprobar si el privilegio estuvo activo).
     private static void GuardarLog(string texto)
     {
