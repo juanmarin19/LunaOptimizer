@@ -143,14 +143,7 @@ public partial class SettingsView : UserControl
     {
         if (_actualizacion is null) return;
 
-        var ok = MessageBox.Show(
-            $"Se va a descargar e instalar {_actualizacion.Tag}.\n\n" +
-            "· Se verifica el SHA-256 publicado antes de instalar.\n" +
-            "· La app se cierra y se vuelve a abrir sola.\n" +
-            "· Si la versión nueva no arranca, se restaura la anterior.\n\n¿Continuar?",
-            "Actualizar LunaOptimizer", MessageBoxButton.YesNo, MessageBoxImage.Question);
-        if (ok != MessageBoxResult.Yes) return;
-
+        // Sin dialogo de confirmacion: el boton es la confirmacion.
         BtnBuscarUpd.IsEnabled = false;
         BtnInstalarUpd.IsEnabled = false;
         UpdBar.Visibility = Visibility.Visible;
