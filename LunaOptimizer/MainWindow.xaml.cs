@@ -97,7 +97,60 @@ public partial class MainWindow : Window
 
         // Busqueda silenciosa de actualizaciones al abrir (no bloquea ni avisa
         // con popup: solo deja el aviso en la barra de estado).
+        UpdateService.Detectada += MostrarBotonDescarga;
         if (SettingsStore.Current.BuscarAlIniciar) _ = BuscarActualizacionAsync();
+    }
+
+    private UpdateInfo? _actualizacion;
+
+    /// <summary>
+    /// Muestra el circulo con la flecha al lado del interruptor de tema cuando
+    /// hay una version nueva; lo esconde cuando ya no hay nada pendiente.
+    /// </summary>
+    private void MostrarBotonDescarga(UpdateInfo? info)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _actualizacion = info;
+            if (info is null)
+            {
+                BtnDescarga.Visibility = Visibility.Collapsed;
+                return;
+            }
+            BtnDescarga.ToolTip = $"Actualizar a {info.Tag}";
+            BtnDescarga.Visibility = Visibility.Visible;
+        });
+    }
+
+    private async void BtnDescarga_Click(object sender, RoutedEventArgs e)
+    {
+        if (_actualizacion is null) return;
+
+        BtnDescarga.IsEnabled = false;
+        var info = _actualizacion;
+        SetStatus($"Descargando {info.Tag}…");
+        try
+        {
+            var progreso = new Progress<double>(p => SetStatus($"Descargando {info.Tag}… {p * 100:F0}%"));
+            string exe = await UpdateService.DescargarAsync(info, progreso);
+            SetStatus("Verificado. Reiniciando para instalar…");
+            if (UpdateInstaller.Instalar(exe, out string error))
+            {
+                await Task.Delay(500);
+                Application.Current.Shutdown();
+            }
+            else
+            {
+                BtnDescarga.IsEnabled = true;
+                SetStatus("No se pudo preparar la actualización: " + error);
+            }
+        }
+        catch (Exception ex)
+        {
+            BtnDescarga.IsEnabled = true;
+            SetStatus("Error al descargar la actualización: " + ex.Message);
+            AppLog.Error(ex, "actualizar desde el titulo");
+        }
     }
 
     private async Task BuscarActualizacionAsync()

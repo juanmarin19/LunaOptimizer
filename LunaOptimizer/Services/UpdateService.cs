@@ -37,6 +37,9 @@ public static class UpdateService
         return h;
     }
 
+    /// <summary>Se dispara cuando una busqueda encuentra una version nueva.</summary>
+    public static event Action<UpdateInfo?>? Detectada;
+
     public static Version VersionActual() =>
         System.Reflection.Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0);
 
@@ -67,7 +70,9 @@ public static class UpdateService
             }
 
             var actual = versionActual ?? VersionActual();
-            return mejor is not null && mejor.Version > actual ? mejor : null;
+            var hay = mejor is not null && mejor.Version > actual ? mejor : null;
+            Detectada?.Invoke(hay);
+            return hay;
         }
         catch (OperationCanceledException) { return null; }
         catch (Exception ex) { AppLog.Error(ex, "buscar actualizaciones"); return null; }

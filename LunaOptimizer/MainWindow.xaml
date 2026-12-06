@@ -129,6 +129,16 @@
                     </StackPanel>
                 </Border>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button x:Name="BtnDescarga" Style="{StaticResource CaptionBtn}" Click="BtnDescarga_Click"
+                            Visibility="Collapsed" ToolTip="Actualización disponible"
+                            AutomationProperties.Name="Descargar actualización">
+                        <Grid Width="18" Height="18">
+                            <Ellipse Stroke="{DynamicResource B_Accent}" StrokeThickness="1.4" Fill="Transparent"/>
+                            <Path Stroke="{DynamicResource B_Accent}" StrokeThickness="1.5"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Data="M9,4.6 V11.3 M6.3,8.7 L9,11.4 L11.7,8.7 M6.2,14 H11.8"/>
+                        </Grid>
+                    </Button>
                     <Button Style="{StaticResource CaptionBtn}" Click="BtnTheme_Click"
                             AutomationProperties.Name="Cambiar tema claro u oscuro" ToolTip="Tema claro/oscuro">
                         <Path x:Name="ThemeIcon" Width="14" Height="14" Stretch="Uniform"
