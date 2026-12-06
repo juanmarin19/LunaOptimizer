@@ -159,7 +159,7 @@ public partial class MainWindow : Window
         {
             var info = await UpdateService.BuscarAsync(SettingsStore.Current.CanalBeta);
             if (info is not null)
-                SetStatus($"Actualización {info.Tag} disponible: se instala desde Ajustes → Actualizaciones.");
+                SetStatus($"Actualización {info.Tag} disponible: pulsá el círculo de descarga de la barra de título.");
         }
         catch { }
     }
