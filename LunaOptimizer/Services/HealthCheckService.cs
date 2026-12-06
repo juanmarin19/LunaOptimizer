@@ -167,6 +167,23 @@ public static class HealthCheckService
                 });
                 descuento += 4;
             }
+            else if (def.Tercero)
+            {
+                // Antivirus de terceros: no se evaluan firmas de Defender (no aplica)
+                // y no se descuentan puntos si esta protegiendo.
+                r.Items.Add(new RevisionItem
+                {
+                    Id = "defender",
+                    Titulo = "Proteccion antivirus",
+                    Detalle = def.TiempoReal
+                        ? $"{def.Proveedor} (antivirus de terceros) · proteccion activa"
+                        : $"{def.Proveedor} (antivirus de terceros) · proteccion desactivada",
+                    Nivel = def.TiempoReal ? 0 : 2,
+                    Accion = def.TiempoReal ? AccionRevision.Ninguna : AccionRevision.AbrirDefender,
+                    AccionTexto = def.TiempoReal ? "" : "Revisar",
+                });
+                if (!def.TiempoReal) descuento += 12;
+            }
             else
             {
                 int nivel = !def.TiempoReal ? 2 : def.DiasSinFirmas > 7 ? 1 : 0;

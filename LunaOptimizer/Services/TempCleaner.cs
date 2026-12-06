@@ -366,16 +366,12 @@ public static class TempCleaner
                 BorrarCarpetasVacias(d, raices);
         }
 
-        // Flush DNS (rapido, seguro)
+        // Flush DNS por API: DnsFlushResolverCache hace exactamente lo mismo que
+        // "ipconfig /flushdns" sin crear un proceso (y sin depender de la ruta
+        // de ipconfig ni de su salida).
         try
         {
-            using var p = new System.Diagnostics.Process();
-            p.StartInfo = new System.Diagnostics.ProcessStartInfo("ipconfig", "/flushdns")
-            {
-                CreateNoWindow = true, UseShellExecute = false
-            };
-            p.Start(); p.WaitForExit(5000);
-            log.Add("DNS flush: OK");
+            log.Add(DnsFlushResolverCache() ? "DNS flush: OK" : "DNS flush: fallo");
         }
         catch (Exception ex) { log.Add("DNS flush: " + ex.Message); }
         InvalidarMedida();

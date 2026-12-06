@@ -49,6 +49,7 @@ public static class MemoryBoost
     private const uint TOKEN_QUERY = 0x0008;
     private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
     private const int SE_PRIVILEGE_ENABLED = 0x00000002;
+    private const int ERROR_NOT_ALL_ASSIGNED = 1300;
     private const string SeProfileSingleProcess = "SeProfileSingleProcessPrivilege";
 
     private const int SystemMemoryListInformation = 80;
@@ -186,7 +187,13 @@ public static class MemoryBoost
             {
                 if (!LookupPrivilegeValue(null, nombre, out var luid)) return false;
                 var tp = new TOKEN_PRIVILEGES { PrivilegeCount = 1, Luid = luid, Attributes = SE_PRIVILEGE_ENABLED };
-                return AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+                bool ok = AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+                // AdjustTokenPrivileges devuelve TRUE aunque NO haya asignado el
+                // privilegio: el error real es GetLastError() == 1300
+                // (ERROR_NOT_ALL_ASSIGNED). Sin comprobarlo, el log mentia y las
+                // etapas fallaban con NTSTATUS sin explicacion.
+                int err = Marshal.GetLastWin32Error();
+                return ok && err != ERROR_NOT_ALL_ASSIGNED;
             }
             finally { CloseHandle(token); }
         }

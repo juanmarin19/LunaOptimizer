@@ -62,6 +62,18 @@ public partial class App : Application
             sw.Restart();
             var r = TempCleaner.Limpiar(null, CancellationToken.None, null);
             linea.AppendLine($"limpiar_ms={sw.ElapsedMilliseconds} borrados={r.FilesDeleted} liberados={r.BytesFreed} errores={r.Errors}");
+            foreach (var l in r.Log) linea.AppendLine("  log: " + l);
+
+            sw.Restart();
+            var def = DefenderService.GetEstadoAsync(CancellationToken.None).GetAwaiter().GetResult();
+            linea.AppendLine($"defender_ms={sw.ElapsedMilliseconds} disponible={def.Disponible} antivirus={def.Antivirus} tiempo_real={def.TiempoReal} error={def.Error}");
+
+            sw.Restart();
+            string arranque = StartupService.TiempoArranqueTexto();
+            linea.AppendLine($"arranque_ms={sw.ElapsedMilliseconds} tiempo={arranque}");
+
+            var (pantalla, pico) = MediaGuard.Diagnostico();
+            linea.AppendLine($"media_pantalla_completa={pantalla} pico_audio={pico:F3} boost_se_omite={MediaGuard.EstaActivo()}");
 
             sw.Restart();
             var boost = MemoryBoost.Boost();

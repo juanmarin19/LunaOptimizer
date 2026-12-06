@@ -30,6 +30,16 @@ public static class MediaGuard
         return false;
     }
 
+    /// Diagnostico para --bench: que señal disparo y con que valor.
+    public static (bool pantalla, float pico) Diagnostico()
+    {
+        bool pantalla = false;
+        try { pantalla = PantallaCompletaOD3D(); } catch { }
+        float pico = 0;
+        try { pico = PicoActual(); } catch { }
+        return (pantalla, pico);
+    }
+
     /// Pico de audio actual del dispositivo de salida por defecto (0..1).
     /// 0 si no hay dispositivo o falla. Sirve tambien para diagnostico/logs.
     public static float PicoActual()

@@ -175,8 +175,13 @@ public static class StartupService
             };
             using var p = Process.Start(psi);
             if (p is null) return null;
-            string salida = p.StandardOutput.ReadToEnd();
-            if (!p.WaitForExit(4000)) { try { p.Kill(true); } catch { } return null; }
+            // Lectura asincrona: ReadToEnd() sincronico esperaba a que el hijo
+            // cerrara stdout sin tope, asi que el timeout de abajo nunca corria.
+            var lectura = p.StandardOutput.ReadToEndAsync();
+            _ = p.StandardError.ReadToEndAsync();   // drenar stderr o el hijo se bloquea
+            string salida;
+            if (!p.WaitForExit(4000)) { try { p.Kill(entireProcessTree: true); } catch { } return null; }
+            salida = lectura.GetAwaiter().GetResult();
 
             // f:xml es independiente del idioma: <Data Name="BootTime">30420</Data>
             var m = Regex.Match(salida, @"Name=['""]BootTime['""]>\s*(\d+)", RegexOptions.IgnoreCase);
