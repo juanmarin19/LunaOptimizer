@@ -129,7 +129,6 @@ public partial class SettingsView : UserControl
                 ? $" · {_actualizacion.Tamano / 1048576.0:F1} MB"
                 : "";
             TxtUpdEstado.Text = $"Nueva versión {_actualizacion.Tag}{(_actualizacion.EsBeta ? " (beta)" : "")}{mb}";
-            BtnInstalarUpd.Content = $"Actualizar a {_actualizacion.Tag}";
             BtnInstalarUpd.Visibility = Visibility.Visible;
             _status($"Actualización disponible: {_actualizacion.Tag}.");
         }
