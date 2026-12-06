@@ -30,6 +30,16 @@ public static class MediaGuard
         return false;
     }
 
+    /// true solo si hay un juego o video a pantalla completa (la señal que de
+    /// verdad no conviene interrumpir). El audio de fondo NO bloquea el boost:
+    /// recortar working sets de apps de fondo no corta la musica, y PC Manager
+    /// tampoco se detiene por eso.
+    public static bool PantallaCompleta()
+    {
+        if (!ProteccionActiva) return false;
+        try { return PantallaCompletaOD3D(); } catch { return false; }
+    }
+
     /// Diagnostico para --bench: que señal disparo y con que valor.
     public static (bool pantalla, float pico) Diagnostico()
     {

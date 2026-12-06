@@ -76,15 +76,14 @@ public static class MemoryBoost
         int trimmed = 0;
         var log = new System.Text.StringBuilder();
 
-        // No interrumpir multimedia: purgar la lista standby, vaciar los working sets
-        // de TODO el sistema o tirar la cache de archivos mientras se ve un video (o
-        // se juega) deja al reproductor sin memoria ni cache: tiene que releer todo de
-        // disco -> tirones y, con decodificacion por hardware, cuelgues. Igual que PC
-        // Manager: si hay algo reproduciendose, no se toca la memoria. `forzar` lo
-        // salta en acciones explicitas (modo juego).
-        if (!forzar && MediaGuard.EstaActivo())
+        // Solo se aborta con un juego/video A PANTALLA COMPLETA (ahi si se nota el
+        // tirón y, con decodificacion por hardware, puede colgar). El audio de fondo
+        // —musica, una pestaña sonando— ya no bloquea: PC Manager tambien libera
+        // memoria en ese caso y el usuario espera que el boton haga algo. Antes se
+        // abortaba por cualquier sonido y el boton parecia roto.
+        if (!forzar && MediaGuard.PantallaCompleta())
         {
-            log.AppendLine("Multimedia en curso (video/juego/musica): se omite la liberacion de RAM.");
+            log.AppendLine("Juego/video a pantalla completa: se omite la liberacion de RAM.");
             GuardarLog(log.ToString());
             return (0, 0, usoAntes, usoAntes, log.ToString(), true);
         }

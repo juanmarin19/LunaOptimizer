@@ -73,7 +73,7 @@ public partial class App : Application
             linea.AppendLine($"arranque_ms={sw.ElapsedMilliseconds} tiempo={arranque}");
 
             var (pantalla, pico) = MediaGuard.Diagnostico();
-            linea.AppendLine($"media_pantalla_completa={pantalla} pico_audio={pico:F3} boost_se_omite={MediaGuard.EstaActivo()}");
+            linea.AppendLine($"media_pantalla_completa={pantalla} pico_audio={pico:F3} boost_aborta={MediaGuard.PantallaCompleta()}");
 
             sw.Restart();
             var boost = MemoryBoost.Boost();
