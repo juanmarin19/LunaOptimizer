@@ -115,6 +115,41 @@
             </Grid>
         </Border>
 
+        <!-- ===== Actualizaciones ===== -->
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                        <TextBlock Text="Actualizaciones" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource B_Text}"/>
+                        <TextBlock x:Name="TxtUpdEstado" Text="—" Style="{StaticResource Caption}"
+                                   Margin="0,2,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="BtnBuscarUpd" Content="Buscar" Style="{StaticResource SecondaryBtn}"
+                                Click="BtnBuscarUpd_Click"/>
+                        <Button x:Name="BtnInstalarUpd" Content="Actualizar" Style="{StaticResource PrimaryBtn}"
+                                Margin="6,0,0,0" Visibility="Collapsed" Click="BtnInstalarUpd_Click"/>
+                    </StackPanel>
+                </Grid>
+                <ProgressBar x:Name="UpdBar" Height="3" Margin="0,8,0,0" Maximum="100" Visibility="Collapsed"/>
+                <Grid Margin="0,9,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Incluir versiones beta" FontSize="11"
+                               Foreground="{DynamicResource B_Sub}" VerticalAlignment="Center"/>
+                    <CheckBox Grid.Column="1" x:Name="ChkBeta" Style="{StaticResource Switch}"
+                              VerticalAlignment="Center" Click="ChkBeta_Click"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
         <!-- ===== Datos ===== -->
         <Border Style="{StaticResource Card}">
             <StackPanel>

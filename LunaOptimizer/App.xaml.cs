@@ -49,6 +49,52 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += OnUnobservedTask;
     }
 
+    /// Prueba del actualizador sin UI:
+    ///   --update-check [version]     busca y compara contra la version indicada
+    ///   --update-download [version]  ademas descarga y verifica el SHA-256
+    ///   --update-install <exe>       aplica el reemplazo (sandbox)
+    private static void EjecutarUpdateCli(string[] args)
+    {
+        var linea = new System.Text.StringBuilder();
+        try
+        {
+            int idxInst = Array.FindIndex(args, a => a.Equals("--update-install", StringComparison.OrdinalIgnoreCase));
+            if (idxInst >= 0 && idxInst + 1 < args.Length)
+            {
+                bool aplicado = UpdateInstaller.Instalar(args[idxInst + 1], out string err);
+                linea.AppendLine($"install_ok={aplicado} error={err}");
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "luna_update.txt"), linea.ToString());
+                return;
+            }
+
+            bool beta = SettingsStore.Current.CanalBeta;
+            var over = args.Select(a => UpdateService.Parsear(a)).FirstOrDefault(v => v is not null);
+            var actual = over ?? UpdateService.VersionActual();
+            linea.AppendLine($"actual={actual} canal={(beta ? "beta" : "estable")}");
+
+            var info = UpdateService.BuscarAsync(beta, CancellationToken.None, actual).GetAwaiter().GetResult();
+            if (info is null)
+            {
+                linea.AppendLine("resultado=al dia");
+            }
+            else
+            {
+                linea.AppendLine($"resultado={info.Tag} version={info.Version} beta={info.EsBeta} bytes={info.Tamano}");
+                linea.AppendLine($"notas_chars={info.Notas.Length} pagina={info.Pagina}");
+
+                if (args.Any(a => a.StartsWith("--update-download", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    var progreso = new Progress<double>(p => { if (p >= 1) linea.AppendLine($"descarga_completa_ms={sw.ElapsedMilliseconds}"); });
+                    string exe = UpdateService.DescargarAsync(info, progreso).GetAwaiter().GetResult();
+                    linea.AppendLine($"descargado={exe} bytes={new FileInfo(exe).Length} sha256=OK");
+                }
+            }
+        }
+        catch (Exception ex) { linea.AppendLine("error=" + ex); }
+        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "luna_update.txt"), linea.ToString()); } catch { }
+    }
+
     /// Mide los tres caminos calientes y deja el resultado en %TEMP%\luna_bench.txt
     private static void EjecutarBench()
     {
@@ -90,6 +136,13 @@ public partial class App : Application
     /// siempre: el mutex seguia tomado y cada intento salia en silencio.
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args.Any(a => a.StartsWith("--update", StringComparison.OrdinalIgnoreCase)))
+        {
+            EjecutarUpdateCli(e.Args);
+            Environment.Exit(0);
+            return;
+        }
+
         // Modo de medicion (soporte/pruebas): limpia y anota cuanto tarda, sin abrir la ventana.
         if (e.Args.Any(a => a.Equals("--bench", StringComparison.OrdinalIgnoreCase)))
         {

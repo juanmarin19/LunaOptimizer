@@ -94,6 +94,21 @@ public partial class MainWindow : Window
         _smartTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         _smartTimer.Tick += (_, _) => _ = SmartBoostTickAsync();
         _smartTimer.Start();
+
+        // Busqueda silenciosa de actualizaciones al abrir (no bloquea ni avisa
+        // con popup: solo deja el aviso en la barra de estado).
+        if (SettingsStore.Current.BuscarAlIniciar) _ = BuscarActualizacionAsync();
+    }
+
+    private async Task BuscarActualizacionAsync()
+    {
+        try
+        {
+            var info = await UpdateService.BuscarAsync(SettingsStore.Current.CanalBeta);
+            if (info is not null)
+                SetStatus($"Actualización {info.Tag} disponible: se instala desde Ajustes → Actualizaciones.");
+        }
+        catch { }
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

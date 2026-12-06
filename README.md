@@ -27,6 +27,19 @@ grande para mejorar el rendimiento.
 | — | **Smart Boost**: optimiza solo cuando la RAM o los temporales pasan del umbral |
 | — | **Inicio con Windows** desde Ajustes, con umbrales configurables |
 
+### Actualizaciones desde la app (2.7)
+
+- **Ajustes → Actualizaciones**: busca en GitHub Releases y compara con la versión instalada.
+- **Canal estable o beta** con un interruptor (las beta son *prerelease* del repo).
+- **Verificación obligatoria**: descarga el `.exe` y comprueba el **SHA-256** publicado como asset.
+  Si no coincide, se descarta la descarga y no se instala nada. (No hay firma Authenticode
+  todavía, así que la app no promete identidad del autor, solo integridad.)
+- **Instalación sin romper el exe en uso**: se copia el nuevo junto al actual, un script de
+  PowerShell espera a que la app cierre, mueve el actual a `.old`, pone el nuevo y lo arranca.
+  Si a los 8 s no hay proceso, **restaura el `.old`** y vuelve a abrir la versión anterior.
+- **Aviso al abrir**: chequeo silencioso (se puede apagar) que solo deja el aviso en la barra
+  de estado; nunca abre un popup ni descarga nada sin que lo pidas.
+
 ### Pulido de la interfaz y del rendimiento (2.4)
 
 - **Columna CPU** en Procesos, muestreada entre refrescos (sin dormir el hilo): el primer

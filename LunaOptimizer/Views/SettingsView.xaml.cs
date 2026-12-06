@@ -42,6 +42,11 @@ public partial class SettingsView : UserControl
         }
         catch { }
 
+        ChkBeta.IsChecked = cfg.CanalBeta;
+        var ver = UpdateService.VersionActual();
+        TxtUpdEstado.Text = $"Instalada v{ver.Major}.{ver.Minor}.{ver.Build}";
+        BtnInstalarUpd.Visibility = Visibility.Collapsed;
+
         TxtDatos.Text = SettingsStore.CarpetaDatos;
         _cargando = false;
     }
@@ -87,6 +92,100 @@ public partial class SettingsView : UserControl
         _status(cfg.CerrarATray
             ? "Al cerrar, LunaOptimizer seguirá en la bandeja."
             : "Al cerrar, LunaOptimizer se cerrará del todo.");
+    }
+
+
+    // ===================== Actualizaciones =====================
+
+    private UpdateInfo? _actualizacion;
+
+    private void ChkBeta_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cargando) return;
+        SettingsStore.Current.CanalBeta = ChkBeta.IsChecked == true;
+        SettingsStore.Save();
+        _status(SettingsStore.Current.CanalBeta
+            ? "Se incluirán las versiones beta."
+            : "Solo versiones estables.");
+    }
+
+    private async void BtnBuscarUpd_Click(object sender, RoutedEventArgs e)
+    {
+        BtnBuscarUpd.IsEnabled = false;
+        BtnInstalarUpd.Visibility = Visibility.Collapsed;
+        TxtUpdEstado.Text = "Buscando actualizaciones…";
+        try
+        {
+            _actualizacion = await UpdateService.BuscarAsync(SettingsStore.Current.CanalBeta);
+            var v = UpdateService.VersionActual();
+            if (_actualizacion is null)
+            {
+                TxtUpdEstado.Text = $"Estás al día (v{v.Major}.{v.Minor}.{v.Build}).";
+                _status("No hay actualizaciones disponibles.");
+                return;
+            }
+
+            string mb = _actualizacion.Tamano > 0
+                ? $" · {_actualizacion.Tamano / 1048576.0:F1} MB"
+                : "";
+            TxtUpdEstado.Text = $"Nueva versión {_actualizacion.Tag}{(_actualizacion.EsBeta ? " (beta)" : "")}{mb}";
+            BtnInstalarUpd.Content = $"Actualizar a {_actualizacion.Tag}";
+            BtnInstalarUpd.Visibility = Visibility.Visible;
+            _status($"Actualización disponible: {_actualizacion.Tag}.");
+        }
+        catch (Exception ex)
+        {
+            TxtUpdEstado.Text = "No se pudo comprobar: " + ex.Message;
+        }
+        finally { BtnBuscarUpd.IsEnabled = true; }
+    }
+
+    private async void BtnInstalarUpd_Click(object sender, RoutedEventArgs e)
+    {
+        if (_actualizacion is null) return;
+
+        var ok = MessageBox.Show(
+            $"Se va a descargar e instalar {_actualizacion.Tag}.\n\n" +
+            "· Se verifica el SHA-256 publicado antes de instalar.\n" +
+            "· La app se cierra y se vuelve a abrir sola.\n" +
+            "· Si la versión nueva no arranca, se restaura la anterior.\n\n¿Continuar?",
+            "Actualizar LunaOptimizer", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.Yes) return;
+
+        BtnBuscarUpd.IsEnabled = false;
+        BtnInstalarUpd.IsEnabled = false;
+        UpdBar.Visibility = Visibility.Visible;
+        UpdBar.Value = 0;
+        var prog = new Progress<double>(p => UpdBar.Value = Math.Round(p * 100));
+        try
+        {
+            TxtUpdEstado.Text = "Descargando…";
+            string exe = await UpdateService.DescargarAsync(_actualizacion, prog);
+            TxtUpdEstado.Text = "SHA-256 verificado. Preparando el reinicio…";
+
+            if (UpdateInstaller.Instalar(exe, out string error))
+            {
+                TxtUpdEstado.Text = "Instalando: la app se reiniciará sola.";
+                await Task.Delay(600);
+                Application.Current.Shutdown();
+            }
+            else
+            {
+                TxtUpdEstado.Text = "No se pudo preparar la actualización: " + error;
+                _status("La actualización no se pudo preparar.");
+            }
+        }
+        catch (Exception ex)
+        {
+            TxtUpdEstado.Text = "Error al actualizar: " + ex.Message;
+            AppLog.Error(ex, "actualizar");
+        }
+        finally
+        {
+            BtnBuscarUpd.IsEnabled = true;
+            BtnInstalarUpd.IsEnabled = true;
+            UpdBar.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void RamMenos_Click(object sender, RoutedEventArgs e) => AjustarRam(-5);

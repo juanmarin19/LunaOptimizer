@@ -19,6 +19,10 @@ public class AppSettings
     public bool IniciarConWindows { get; set; }
     /// <summary>Al cerrar la ventana, quedarse en la bandeja del sistema en vez de salir.</summary>
     public bool CerrarATray { get; set; } = true;
+    /// <summary>Incluir releases marcados como beta al buscar actualizaciones.</summary>
+    public bool CanalBeta { get; set; }
+    /// <summary>Buscar actualizaciones sola al abrir la app (silencioso).</summary>
+    public bool BuscarAlIniciar { get; set; } = true;
     /// <summary>Ultima revisión de salud (texto ISO 8601) para la tarjeta del Inicio.</summary>
     public string? UltimaRevision { get; set; }
     public int UltimaPuntuacion { get; set; } = -1;
