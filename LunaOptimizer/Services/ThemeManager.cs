@@ -14,7 +14,12 @@ internal static class ThemeManager
     private static readonly string FileTema = Path.Combine(Dir, "tema.txt");
     private static readonly string FileLog = Path.Combine(Dir, "tema.log");
 
-    public static bool Oscuro { get; private set; } = true;
+    public enum ModoTema { Claro, Oscuro, Rojo }
+
+    public static ModoTema Modo { get; private set; } = ModoTema.Oscuro;
+
+    /// <summary>true salvo en el tema claro (el rojo tambien es oscuro para DWM).</summary>
+    public static bool Oscuro => Modo != ModoTema.Claro;
 
     private static Window? _win;
     private static FrameworkElement? _raiz;
@@ -27,16 +32,18 @@ internal static class ThemeManager
             if (File.Exists(FileTema))
             {
                 string s = File.ReadAllText(FileTema).Trim();
-                Oscuro = s.Equals("oscuro", StringComparison.OrdinalIgnoreCase);
+                Modo = s.Equals("rojo", StringComparison.OrdinalIgnoreCase) ? ModoTema.Rojo
+                     : s.Equals("oscuro", StringComparison.OrdinalIgnoreCase) ? ModoTema.Oscuro
+                     : ModoTema.Claro;
             }
             else
             {
                 // Primera vez: se sigue la preferencia de Windows (PC Manager lo hace igual).
-                Oscuro = SistemaOscuro();
+                Modo = SistemaOscuro() ? ModoTema.Oscuro : ModoTema.Claro;
             }
         }
-        catch { Oscuro = false; }
-        Aplicar(Oscuro, guardar: false);
+        catch { Modo = ModoTema.Claro; }
+        Aplicar(Modo, guardar: false);
     }
 
     private static bool SistemaOscuro()
@@ -51,7 +58,10 @@ internal static class ThemeManager
     }
 
     /// Fija el tema (Ajustes y boton de la barra de titulo).
-    public static void Set(bool oscuro) => Aplicar(oscuro, guardar: true);
+    public static void Set(bool oscuro) => Aplicar(oscuro ? ModoTema.Oscuro : ModoTema.Claro, guardar: true);
+
+    /// Easter egg: tema rojo.
+    public static void SetRojo() => Aplicar(ModoTema.Rojo, guardar: true);
 
     /// La ventana se registra tras inicializarse (hwnd disponible).
     public static void Registrar(Window win, FrameworkElement raiz, IntPtr hwnd)
@@ -63,31 +73,38 @@ internal static class ThemeManager
         Log($"ventana registrada esquinas={MicaHelper.EsquinasRedondas} tema={(Oscuro ? "oscuro" : "claro")}");
     }
 
-    public static void Toggle() => Aplicar(!Oscuro, guardar: true);
+    /// Alterna claro <-> oscuro. Si estas en rojo, vuelve al oscuro normal.
+    public static void Toggle() =>
+        Aplicar(Modo == ModoTema.Oscuro ? ModoTema.Claro : ModoTema.Oscuro, guardar: true);
 
-    private static void Aplicar(bool oscuro, bool guardar)
+    private static void Aplicar(ModoTema modo, bool guardar)
     {
-        Oscuro = oscuro;
+        Modo = modo;
+        bool oscuro = Modo != ModoTema.Claro;
         try
         {
             var dicts = Application.Current.Resources.MergedDictionaries;
-            ResourceDictionary? vieja = null;
+            // Se sacan TODOS los diccionarios de tema (claro, oscuro y rojo): si queda
+            // uno vivo, como va despues en la lista, gana el y el cambio no se ve.
             int indice = 0;
-            for (int i = 0; i < dicts.Count; i++)
+            for (int i = dicts.Count - 1; i >= 0; i--)
             {
                 var src = dicts[i].Source?.OriginalString ?? "";
-                if (src.Contains("Dark.xaml") || src.Contains("Light.xaml"))
+                if (src.Contains("Dark.xaml") || src.Contains("Light.xaml") || src.Contains("Red.xaml"))
                 {
-                    vieja = dicts[i];
                     indice = i;
-                    break;
+                    dicts.RemoveAt(i);
                 }
             }
             var nueva = new ResourceDictionary
             {
-                Source = new Uri(oscuro ? "Theme/Dark.xaml" : "Theme/Light.xaml", UriKind.Relative)
+                Source = new Uri(modo switch
+                {
+                    ModoTema.Rojo => "Theme/Red.xaml",
+                    ModoTema.Oscuro => "Theme/Dark.xaml",
+                    _ => "Theme/Light.xaml"
+                }, UriKind.Relative)
             };
-            if (vieja is not null) dicts.RemoveAt(indice);
             dicts.Insert(indice, nueva);
 
             if (_win is not null)
@@ -103,11 +120,16 @@ internal static class ThemeManager
             try
             {
                 Directory.CreateDirectory(Dir);
-                File.WriteAllText(FileTema, oscuro ? "oscuro" : "claro");
+                File.WriteAllText(FileTema, modo switch
+                {
+                    ModoTema.Rojo => "rojo",
+                    ModoTema.Oscuro => "oscuro",
+                    _ => "claro"
+                });
             }
             catch { }
         }
-        Log($"tema={(oscuro ? "oscuro" : "claro")} " + Colores());
+        Log($"tema={modo} " + Colores());
     }
 
     /// Fondo solido de la ventana y de la capa raiz (misma clave que el tema).

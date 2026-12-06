@@ -98,6 +98,7 @@ public partial class MainWindow : Window
         // Busqueda silenciosa de actualizaciones al abrir (no bloquea ni avisa
         // con popup: solo deja el aviso en la barra de estado).
         UpdateService.Detectada += MostrarBotonDescarga;
+        UpdateThemeIcon();
         if (SettingsStore.Current.BuscarAlIniciar) _ = BuscarActualizacionAsync();
     }
 
@@ -178,7 +179,33 @@ public partial class MainWindow : Window
         else { _saliendo = true; Close(); }
     }
 
-    private void BtnTheme_Click(object sender, RoutedEventArgs e) => ThemeManager.Toggle();
+    private int _clicsTema;
+    private DateTime _ultimoClicTema = DateTime.MinValue;
+
+    /// <summary>
+    /// Cambia el tema. Si se pulsa 5 veces seguidas (menos de 1,2 s entre clic y
+    /// clic) se desbloquea el tema rojo; si ya esta en rojo, cualquier clic vuelve
+    /// al tema claro.
+    /// </summary>
+    private void BtnTheme_Click(object sender, RoutedEventArgs e)
+    {
+        var ahora = DateTime.UtcNow;
+        if ((ahora - _ultimoClicTema).TotalMilliseconds > 1200) _clicsTema = 0;
+        _ultimoClicTema = ahora;
+
+        if (++_clicsTema >= 5)
+        {
+            _clicsTema = 0;
+            ThemeManager.SetRojo();
+            UpdateThemeIcon();
+            SetStatus("Tema rojo desbloqueado. Tocá el icono de llama para salir.");
+            return;
+        }
+
+        ThemeManager.Toggle();
+        UpdateThemeIcon();
+        SetStatus("Listo.");
+    }
 
     public void ApplyTheme(bool oscuro)
     {
@@ -190,8 +217,17 @@ public partial class MainWindow : Window
     {
         try
         {
-            ThemeIcon.Data = (System.Windows.Media.Geometry)FindResource(
-                ThemeManager.Oscuro ? "I.Sun" : "I.Moon");
+            if (ThemeManager.Modo == ThemeManager.ModoTema.Rojo)
+            {
+                ThemeIcon.Data = (System.Windows.Media.Geometry)FindResource("I.Flame");
+                ThemeIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "B_Accent");
+            }
+            else
+            {
+                ThemeIcon.Data = (System.Windows.Media.Geometry)FindResource(
+                    ThemeManager.Oscuro ? "I.Sun" : "I.Moon");
+                ThemeIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "B_Sub");
+            }
         }
         catch { }
     }
