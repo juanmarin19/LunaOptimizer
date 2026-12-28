@@ -5,7 +5,7 @@
 
         <!-- ===== Banner de revisión (tarjeta superior de PC Manager) ===== -->
         <Border x:Name="HeroCard" Background="{DynamicResource B_Hero1}"
-                BorderBrush="{DynamicResource B_HeroBorder}" BorderThickness="1" CornerRadius="8"
+                BorderBrush="{DynamicResource B_HeroBorder}" BorderThickness="1" CornerRadius="10"
                 Padding="14,13" Margin="0,0,0,8" Cursor="Hand" MouseLeftButtonUp="GoProtect">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -146,7 +146,7 @@
                                    TextTrimming="CharacterEllipsis" Margin="0,0,20,0"/>
                         <Path Data="{StaticResource I.Scan}" Width="14" Height="14" Stretch="Uniform"
                               HorizontalAlignment="Right" VerticalAlignment="Center"
-                              Stroke="{DynamicResource B_Sub}" StrokeThickness="1.6"
+                              Stroke="{DynamicResource B_Accent}" StrokeThickness="1.4"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                     </Grid>
                     <TextBlock Text="Última revisión" Style="{StaticResource Caption}" Margin="0,9,0,0"/>
@@ -163,7 +163,7 @@
                                    Margin="0,0,20,0"/>
                         <Path Data="{StaticResource I.List}" Width="14" Height="14" Stretch="Uniform"
                               HorizontalAlignment="Right" VerticalAlignment="Center"
-                              Stroke="{DynamicResource B_Sub}" StrokeThickness="1.6"
+                              Stroke="{DynamicResource B_Accent}" StrokeThickness="1.4"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                     </Grid>
                     <TextBlock Text="En curso" Style="{StaticResource Caption}" Margin="0,9,0,0"/>
@@ -180,7 +180,7 @@
                                    TextTrimming="CharacterEllipsis" Margin="0,0,20,0"/>
                         <Path Data="{StaticResource I.Sparkle}" Width="14" Height="14" Stretch="Uniform"
                               HorizontalAlignment="Right" VerticalAlignment="Center"
-                              Stroke="{DynamicResource B_Sub}" StrokeThickness="1.6"
+                              Stroke="{DynamicResource B_Accent}" StrokeThickness="1.4"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                     </Grid>
                     <TextBlock x:Name="TxtDiskName" Text="Disco local" Style="{StaticResource Caption}"
@@ -199,7 +199,7 @@
                                    Margin="0,0,20,0"/>
                         <Path Data="{StaticResource I.Power}" Width="14" Height="14" Stretch="Uniform"
                               HorizontalAlignment="Right" VerticalAlignment="Center"
-                              Stroke="{DynamicResource B_Sub}" StrokeThickness="1.6"
+                              Stroke="{DynamicResource B_Accent}" StrokeThickness="1.4"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                     </Grid>
                     <TextBlock Text="Tiempo de arranque" Style="{StaticResource Caption}" Margin="0,9,0,0"/>

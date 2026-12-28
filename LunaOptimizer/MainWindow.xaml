@@ -31,7 +31,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Grid Background="Transparent">
-                            <Border x:Name="Pill" CornerRadius="8" Margin="7,3" Background="{TemplateBinding Background}"/>
+                            <Border x:Name="Pill" CornerRadius="10" Margin="7,3" Background="{TemplateBinding Background}"/>
                             <Border x:Name="Bar" Width="3" Height="20" CornerRadius="2" HorizontalAlignment="Left"
                                     VerticalAlignment="Center" Background="{DynamicResource B_Accent}"
                                     Visibility="Collapsed"/>
