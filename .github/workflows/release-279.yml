@@ -1,0 +1,48 @@
+name: Publicar LunaOptimizer 2.7.9
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-279.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'juanmarin19/LunaOptimizer' && github.event.before == 'e9dc451e9f4792e2c15a4eb8bdfd686fa5e188b5'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e9dc451e9f4792e2c15a4eb8bdfd686fa5e188b5
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - shell: pwsh
+        run: |
+          dotnet publish LunaOptimizer/LunaOptimizer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
+          if ($LASTEXITCODE -ne 0) { throw 'Error de compilación' }
+          if ((Get-Item dist/LunaOptimizer.exe).VersionInfo.ProductVersion.Split('+')[0] -ne '2.7.9') { throw 'Versión inesperada' }
+          $hash = (Get-FileHash dist/LunaOptimizer.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  LunaOptimizer.exe" | Set-Content dist/LunaOptimizer.exe.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/LunaOptimizer.exe
+            dist/LunaOptimizer.exe.sha256
+          retention-days: 1
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c LunaOptimizer.exe.sha256
+          gh release create v2.7.9 LunaOptimizer.exe LunaOptimizer.exe.sha256 --repo juanmarin19/LunaOptimizer --target e9dc451e9f4792e2c15a4eb8bdfd686fa5e188b5 --title "LunaOptimizer v2.7.9" --notes "Procesos rediseñado para la ventana de 456 × 664. Búsqueda por nombre o PID, orden por columna, indicadores de memoria, audio y estado, copia de PID y confirmación de cierre. Atajos: Ctrl+F, F5 y Esc."
