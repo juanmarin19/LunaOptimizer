@@ -1,0 +1,48 @@
+name: Publicar LunaOptimizer 2.7.8
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-278.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'juanmarin19/LunaOptimizer' && github.event.before == '9417447bdf6fb9fb8d433490383d476842be629c'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9417447bdf6fb9fb8d433490383d476842be629c
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - shell: pwsh
+        run: |
+          dotnet publish LunaOptimizer/LunaOptimizer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
+          if ($LASTEXITCODE -ne 0) { throw 'Error de compilación' }
+          if ((Get-Item dist/LunaOptimizer.exe).VersionInfo.ProductVersion.Split('+')[0] -ne '2.7.8') { throw 'Versión inesperada' }
+          $hash = (Get-FileHash dist/LunaOptimizer.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  LunaOptimizer.exe" | Set-Content dist/LunaOptimizer.exe.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/LunaOptimizer.exe
+            dist/LunaOptimizer.exe.sha256
+          retention-days: 1
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c LunaOptimizer.exe.sha256
+          gh release create v2.7.8 LunaOptimizer.exe LunaOptimizer.exe.sha256 --repo juanmarin19/LunaOptimizer --target 9417447bdf6fb9fb8d433490383d476842be629c --title "LunaOptimizer v2.7.8" --notes "Mejorar limpia RAM de procesos inactivos de forma gradual y protege las sesiones de reproducción y captura. Se eliminan las purgas globales de memoria y se reduce la carga de disco con multimedia activa. Se conserva la ventana de 456 × 664."
