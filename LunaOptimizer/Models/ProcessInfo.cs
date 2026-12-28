@@ -2,6 +2,7 @@ namespace LunaOptimizer.Models;
 
 public class ProcessInfo
 {
+    public long Started { get; set; }
     public int Pid { get; set; }
     public string Name { get; set; } = "";
     public double RamMB { get; set; }

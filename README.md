@@ -210,20 +210,14 @@ Si el equipo usa otro antivirus, se avisa y no se toca nada.
 
 ### 📋 Procesos
 
-Lista **solo las aplicaciones que es seguro cerrar**: las que tienen una ventana visible,
-sin procesos del sistema — el mismo criterio que usa PC Manager.
-
-| Control | Qué hace |
-| --- | --- |
-| **Buscar** | Filtra por nombre con debounce de 300 ms. |
-| **Cerrar** | Cierra ese programa entero (todos sus procesos). Sin confirmación: el resultado va a la barra de estado. |
-| **Ubicación** | Abre la carpeta del `.exe` del proceso seleccionado. |
-| **Agrupar** | Una fila por programa con todos sus PIDs y su RAM total (activado por defecto). |
-| **Auto** | Refresca cada 2 segundos. |
-| **Ver todos** | Incluye procesos del sistema y de fondo (aparecen como no cerrables). |
-
-Nunca se pueden cerrar los procesos protegidos (`csrss`, `lsass`, `dwm`, `svchost`,
-`explorer`, _Memory Compression_…).
+- Filtrá por nombre o PID con **Ctrl+F**, borrá con **Esc** y actualizá con **F5**.
+- Pulsá Nombre, RAM o CPU para invertir el orden. Las barras comparan la RAM con
+  el proceso que más usa en la lista filtrada. La CPU requiere dos muestras.
+- **Agrupar** reúne procesos del mismo ejecutable. **Ver todos** incluye tareas de
+  fondo y del sistema. **Auto** actualiza cada dos segundos mientras la vista está abierta.
+- Seleccioná una fila para abrir su ubicación, copiar sus PID o confirmar el cierre
+  del árbol de procesos. Se bloquea el cierre si se detecta audio en el árbol,
+  si no se puede verificar el audio o si cambió la identidad del proceso.
 
 ### 🧹 Limpieza
 

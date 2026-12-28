@@ -1,200 +1,225 @@
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using LunaOptimizer.Models;
 using LunaOptimizer.Services;
 
 namespace LunaOptimizer.Views;
 
 public partial class ProcessesView : UserControl
 {
-    private System.Windows.Threading.DispatcherTimer? _timer;
-    private System.Windows.Threading.DispatcherTimer? _filterTimer;
-    private volatile bool _refreshing;
-    private volatile bool _pendingRefresh;
-    private readonly Action<string>? _status;
+    private readonly Action<string>? status;
+    private readonly DispatcherTimer timer = new();
+    private bool refreshing, closing, pending, warm;
+    private string order = "Ram";
+    private bool descending = true;
+    private List<Row> snapshot = new();
+    private Row? Current => Rows.SelectedItem as Row;
+
+    internal sealed record Row(string Name, string Path, ProcessInfo[] Items, BitmapSource? Icon,
+        bool Audio, bool Known, bool Sampled, bool Hung, double Ram, double Cpu)
+    {
+        public string Ids => string.Join(", ", Items.Select(p => p.Pid));
+        public bool Safe => Known && !Audio && Items.All(p => p.CanKill && p.Started != 0);
+        public string State => Audio ? "Audio activo" : !Known ? "Audio sin verificar" : !Safe ? "Protegido" : "";
+        public string Subtitle => string.Join(" · ", new[] { Hung ? "No responde" : "", State,
+            Items.Length == 1 ? $"PID {Ids}" : $"{Items.Length} procesos" }.Where(s => s.Length > 0));
+        public string Detail => $"{Name} · {Subtitle}\nPID: {Ids}\n{Path}";
+        public string Memory => Ram >= 1024 ? $"{Ram/1024:F1} GB" : $"{Ram:F0} MB";
+        public string Load => Sampled ? $"{Cpu:F1} %" : "—";
+        public Visibility Fallback => Icon == null ? Visibility.Visible : Visibility.Collapsed;
+        public double Bar { get; init; }
+        public bool Matches(string query) => Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || (Name + ".exe").Equals(query, StringComparison.OrdinalIgnoreCase)
+            || (int.TryParse(query, out var pid) && Items.Any(p => p.Pid == pid));
+    }
 
     public ProcessesView(Action<string>? status = null)
     {
-        _status = status;
+        this.status = status;
         InitializeComponent();
-        _ = RefreshAsync();
-
-        // La CPU se calcula entre dos lecturas: a los 1,5 s se refresca sola
-        // para que la columna no quede vacia hasta el proximo refresco.
-        var uno = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-        uno.Tick += (_, _) => { uno.Stop(); _ = RefreshAsync(); };
-        uno.Start();
+        timer.Tick += (_, _) => { timer.Stop(); Refresh(); };
+        Loaded += (_, _) => Refresh();
+        UpdateActions();
     }
 
-    private async Task RefreshAsync()
+    private static List<Row> Read(bool grouped, bool all)
     {
-        // El evento Checked de "Agrupar" se dispara durante InitializeComponent,
-        // antes de que existan las columnas del DataGrid: en ese caso no hacemos nada.
-        if (ColPids is null || ColName is null || ColRam is null) return;
-        if (_refreshing) { _pendingRefresh = true; return; }   // Auto 2s: no solapar; reprocesar al terminar
-        _refreshing = true;
+        var processes = ProcessService.GetProcesses(onlySafe: false, withIcons: false, snapshot: true);
+        var visible = ProcessService.VisibleWindowPids();
+        bool known = MediaGuard.TrySessions(out var audio);
+        var playing = processes.Where(p => audio.Contains(p.Pid)).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var list = new List<Row>();
+        foreach (var group in processes.GroupBy(p => grouped && p.Path.Length > 0 ? p.Path : $"#{p.Pid}", StringComparer.OrdinalIgnoreCase))
+        {
+            if (!all && !group.Any(p => p.CanKill && visible.Contains(p.Pid))) continue;
+            var items = group.OrderBy(p => p.Pid).ToArray();
+            var first = items[0];
+            var icon = first.Path.Length == 0 ? null : ProcessService.GetIconCached(first.Path);
+            list.Add(new Row(first.Name, first.Path, items, icon, playing.Contains(first.Name), known,
+                items.Any(p => ProcessService.HasSample(p.Pid)), items.Any(p => p.Status != "OK"),
+                items.Sum(p => p.RamMB), Math.Min(100,items.Sum(p => p.CpuPct))));
+        }
+        return list;
+    }
+
+    private async void Refresh()
+    {
+        if (refreshing || closing) { pending = true; return; }
+        timer.Stop();
+        refreshing = true;
         try
         {
-            var filter = TxtFilter?.Text ?? "";
-            bool grouped = ChkGroup?.IsChecked != false;
-            // Por defecto solo apps con ventana visible y seguras de cerrar.
-            bool onlySafe = !(ChkTodos?.IsChecked == true);
-            ColPids.Visibility = grouped ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
-            if (grouped)
+            do
             {
-                ColName.Header = "Programa";
-                ColName.Binding = new System.Windows.Data.Binding("Display");
-                ColRam.Header = "RAM MB";
-                ColRam.Binding = new System.Windows.Data.Binding("TotalRamMB");
-                var groups = await Task.Run(() => ProcessService.GetGroups(filter, onlySafe));
-                groups = Ordenar(groups, g => g.TotalRamMB, g => g.CpuPct, g => g.Name, descFirst: true);
-                Grid.ItemsSource = groups;
-                int totalProcs = groups.Sum(g => g.Count);
-                TxtCount.Text = $"{groups.Count} apps ({totalProcs} procesos)";
-                ActualizarVacio(groups.Count);
-            }
-            else
-            {
-                ColName.Header = "Nombre";
-                ColName.Binding = new System.Windows.Data.Binding("Name");
-                ColRam.Header = "RAM MB";
-                ColRam.Binding = new System.Windows.Data.Binding("RamMB");
-                var items = await Task.Run(() => ProcessService.GetProcesses(filter, onlySafe));
-                items = Ordenar(items, p => p.RamMB, p => p.CpuPct, p => p.Name, descFirst: true);
-                Grid.ItemsSource = items;
-                TxtCount.Text = $"{items.Count} procesos";
-                ActualizarVacio(items.Count);
-            }
+                pending = false;
+                bool grouped = Group.IsChecked == true, all = All.IsChecked == true;
+                var data = await Task.Run(() => Read(grouped, all));
+                if (!IsLoaded) return;
+                if (pending) continue;
+                snapshot = data;
+                Apply();
+            } while (pending);
         }
-        catch (Exception ex)
-        {
-            // Nunca dejar la lista vacia sin decir por que.
-            TxtCount.Text = "Error: " + ex.Message;
-        }
+        catch (Exception ex) { snapshot.Clear(); Apply(); Empty.Text = "No se pudo leer la lista. Pulsá F5."; status?.Invoke(ex.Message); }
         finally
         {
-            _refreshing = false;
-            if (_pendingRefresh) { _pendingRefresh = false; _ = RefreshAsync(); }
-        }
-    }
-
-    /// Orden por RAM (desc), CPU (desc) o nombre (A-Z), segun el combo.
-    private List<T> Ordenar<T>(List<T> lista, Func<T, double> ram, Func<T, double> cpu,
-                               Func<T, string> nombre, bool descFirst)
-    {
-        string modo = (CmbOrden?.SelectedItem as ComboBoxItem)?.Tag as string ?? "RAM";
-        return modo switch
-        {
-            "CPU" => lista.OrderByDescending(cpu).ThenByDescending(ram).ToList(),
-            "Nombre" => lista.OrderBy(nombre, StringComparer.CurrentCultureIgnoreCase).ToList(),
-            _ => lista.OrderByDescending(ram).ThenByDescending(cpu).ToList(),
-        };
-    }
-
-    private void CmbOrden_Changed(object sender, SelectionChangedEventArgs e) => _ = RefreshAsync();
-
-    /// Mensaje centrado cuando la lista no tiene nada que mostrar.
-    private void ActualizarVacio(int n)
-    {
-        if (TxtEmpty is null) return;
-        if (n > 0)
-        {
-            TxtEmpty.Visibility = Visibility.Collapsed;
-            return;
-        }
-        string f = (TxtFilter?.Text ?? "").Trim();
-        TxtEmpty.Text = f.Length > 0
-            ? $"No hay procesos que coincidan con \"{f}\"."
-            : "No hay procesos que mostrar.\nActiva \"Ver todos\" para incluir procesos de fondo.";
-        TxtEmpty.Visibility = Visibility.Visible;
-    }
-
-    public void Refresh() => _ = RefreshAsync();
-
-    private void TxtFilter_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (TxtFilterHint is not null)
-            TxtFilterHint.Visibility = string.IsNullOrEmpty(TxtFilter.Text)
-                ? Visibility.Visible : Visibility.Collapsed;
-
-        // Un unico timer reutilizado (antes se creaba uno por tecla, dejando
-        // handlers colgando). Stop+Start = reinicia la cuenta (debounce).
-        if (_filterTimer is null)
-        {
-            _filterTimer = new System.Windows.Threading.DispatcherTimer
-            { Interval = TimeSpan.FromMilliseconds(300) };
-            _filterTimer.Tick += (_, _) => { _filterTimer!.Stop(); Refresh(); };
-        }
-        _filterTimer.Stop();
-        _filterTimer.Start();
-    }
-    private void BtnRefresh_Click(object sender, RoutedEventArgs e) => Refresh();
-
-    private void BtnKillRow_Click(object sender, RoutedEventArgs e)
-        => KillTarget((sender as FrameworkElement)?.DataContext);
-
-    private void KillTarget(object? target)
-    {
-        // Modo agrupado: mata todos los PIDs del grupo
-        if (target is Models.ProcessGroup grp)
-        {
-            if (!grp.CanKill)
+            refreshing = false;
+            if (IsLoaded && (!warm || Auto.IsChecked == true))
             {
-                MessageBox.Show($"{grp.Name} es del sistema y no se puede cerrar.", "Protegido",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                timer.Interval = TimeSpan.FromMilliseconds(warm ? 2000 : 1200);
+                warm = true;
+                timer.Start();
             }
-            // Sin confirmacion: "Finalizar" cierra directamente y el resultado
-            // se informa en la barra de estado (no con ventanas modales).
-            var (killed, failed) = ProcessService.KillGroup(grp);
-            _status?.Invoke($"{grp.Name}: {killed} terminados de {grp.Count}" +
-                            (failed > 0 ? $", {failed} fallaron" : "") + ".");
-            Refresh();
-            return;
         }
-        if (target is not Models.ProcessInfo pi)
-        {
-            MessageBox.Show("Selecciona un proceso primero.");
-            return;
-        }
-        if (!pi.CanKill)
-        {
-            MessageBox.Show($"{pi.Name} es del sistema y no se puede cerrar.", "Protegido",
-                MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-        var (ok, msg) = ProcessService.KillProcess(pi.Pid);
-        _status?.Invoke(msg);
-        Refresh();
     }
 
-    private void BtnLocation_Click(object sender, RoutedEventArgs e)
+    private static ScrollViewer? FindScroll(DependencyObject node)
     {
-        string? path = null;
-        if (Grid.SelectedItem is Models.ProcessGroup grp) path = grp.Path;
-        else if (Grid.SelectedItem is Models.ProcessInfo info) path = info.Path;
-        if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path))
-            Process.Start("explorer.exe", $"/select,\"{path}\"");
+        if (node is ScrollViewer scroll) return scroll;
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+            if (FindScroll(System.Windows.Media.VisualTreeHelper.GetChild(node, i)) is { } child) return child;
+        return null;
     }
 
-    private void ChkGroup_Changed(object sender, RoutedEventArgs e) => Refresh();
-
-    private void ChkTodos_Changed(object sender, RoutedEventArgs e) => Refresh();
-
-    private void ChkAuto_Checked(object sender, RoutedEventArgs e)
+    private void Apply()
     {
-        _timer?.Stop();
-        _timer = new System.Windows.Threading.DispatcherTimer
+        string q = Search.Text.Trim();
+        Hint.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Clear.Visibility = Search.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var previous = Current?.Items.FirstOrDefault();
+        var data = snapshot.Where(p => p.Matches(q)).ToList();
+        double max = Math.Max(1, data.Select(p => p.Ram).DefaultIfEmpty().Max());
+        var sorted = order switch
         {
-            Interval = TimeSpan.FromSeconds(2)
+            "Name" => descending ? data.OrderByDescending(r => r.Name) : data.OrderBy(r => r.Name),
+            "Cpu" => descending ? data.OrderByDescending(r => r.Cpu) : data.OrderBy(r => r.Cpu),
+            _ => descending ? data.OrderByDescending(r => r.Ram) : data.OrderBy(r => r.Ram)
         };
-        _timer.Tick += (_, _) => Refresh();
-        _timer.Start();
+        var rows = sorted.ThenBy(r => r.Name).ThenBy(r => r.Items[0].Pid)
+            .Select(r => r with { Bar = 64 * r.Ram / max }).ToList();
+        var scroll = FindScroll(Rows);
+        double offset = scroll?.VerticalOffset ?? 0;
+        Rows.ItemsSource = rows;
+        Rows.SelectedItem = previous == null ? null : rows.FirstOrDefault(r => r.Items.Any(p => p.Pid == previous.Pid && p.Started == previous.Started));
+        scroll?.ScrollToVerticalOffset(offset);
+        string Mark(string tag) => order != tag ? "" : descending ? " ↓" : " ↑";
+        ByName.Content = "Nombre" + Mark("Name");
+        ByRam.Content = "RAM" + Mark("Ram");
+        ByCpu.Content = "CPU" + Mark("Cpu");
+        int n = rows.Sum(r => r.Items.Length);
+        Count.Text = Group.IsChecked == true ? $"{rows.Count} grupos · {n} procesos" : $"{n} procesos";
+        Empty.Text = q.Length > 0 ? "Sin coincidencias. Esc para borrar." : "Sin aplicaciones visibles. Probá «Ver todos».";
+        Empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateActions();
     }
 
-    private void ChkAuto_Unchecked(object sender, RoutedEventArgs e)
+    private void UpdateActions()
     {
-        _timer?.Stop();
-        _timer = null;
+        var row = Current;
+        Location.IsEnabled = row?.Path.Length > 0;
+        Copy.IsEnabled = row != null;
+        End.IsEnabled = !closing && row?.Safe == true;
+        End.ToolTip = row == null ? "Seleccioná una fila" : row.Safe ? $"Cerrar {row.Name} y sus procesos secundarios" : row.State;
+        Details.Text = row == null ? "Seleccioná una fila para ver sus acciones" : $"{row.Name} · PID {row.Ids}";
+        Details.ToolTip = row?.Detail;
+    }
+
+    private void Selected(object sender, SelectionChangedEventArgs e) => UpdateActions();
+    private void LeaveView(object sender, RoutedEventArgs e) { timer.Stop(); warm = false; }
+    private void Change(object sender, RoutedEventArgs e) => Refresh();
+    private void Reload(object sender, RoutedEventArgs e) => Refresh();
+    private void Filter(object sender, TextChangedEventArgs e) { if (IsInitialized) { Apply(); Top(); } }
+    private void Top() { if (Rows.Items.Count > 0) Rows.ScrollIntoView(Rows.Items[0]); }
+    private void Reset(object sender, RoutedEventArgs e) { Search.Clear(); Search.Focus(); }
+    private void Order(object sender, RoutedEventArgs e)
+    {
+        string next = (string)((Button)sender).Tag;
+        descending = next == order ? !descending : next != "Name";
+        order = next;
+        Apply(); Top();
+    }
+
+    private void Keys(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { Search.Focus(); Search.SelectAll(); }
+        else if (e.Key == Key.Escape) Reset(sender,e);
+        else if (e.Key == Key.F5) Refresh();
+        else return;
+        e.Handled = true;
+    }
+
+    private void Open(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Current is not Row r || !File.Exists(r.Path)) { status?.Invoke("Archivo no disponible."); return; }
+            Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                $"/select,\"{r.Path}\""))?.Dispose();
+        }
+        catch (Exception ex) { status?.Invoke(ex.Message); }
+    }
+
+    private void CopyIds(object sender, RoutedEventArgs e)
+    {
+        try { if (Current is Row r) { Clipboard.SetText(r.Ids); status?.Invoke("PID copiado: " + r.Ids); } }
+        catch { status?.Invoke("Portapapeles ocupado. Volvé a intentar."); }
+    }
+
+    private static string CloseChecked(Row row)
+    {
+        if (!MediaGuard.TrySessions(out var active)) return "No se pudo comprobar el audio. Cierre cancelado.";
+        if (AppCloser.ArbolCompleto(row.Items.Select(p => p.Pid)).Overlaps(active))
+            return "Hay audio activo en esta aplicación. Cierre cancelado.";
+        foreach (var item in row.Items)
+        {
+            using var p = Process.GetProcessById(item.Pid);
+            if (active.Contains(item.Pid) || ProcessService.IsProtected(p.ProcessName,p.Id) ||
+                p.StartTime.ToUniversalTime().Ticks != item.Started || p.MainModule?.FileName != row.Path)
+                return "El proceso cambió o está protegido. Actualizá la lista.";
+        }
+        return AppCloser.Cerrar(row.Name, row.Items.Select(p => p.Pid).ToList()).Detalle;
+    }
+
+    private async void CloseApp(object sender, RoutedEventArgs e)
+    {
+        if (closing || Current is not { Safe: true } row) return;
+        closing = true; timer.Stop(); UpdateActions();
+        try
+        {
+            string targets = row.Items.Length > 6 ? $"{row.Items.Length} procesos" : $"PID: {row.Ids}";
+            if (MessageBox.Show(Window.GetWindow(this), $"¿Cerrar {row.Name} y sus procesos secundarios?\n\n{targets}\nPodés perder cambios sin guardar.",
+                "Cerrar aplicación", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+            {
+                string result = await Task.Run(() => CloseChecked(row));
+                status?.Invoke(result);
+            }
+        }
+        catch (Exception ex) { status?.Invoke("Cierre cancelado: " + ex.Message); }
+        finally { closing = false; UpdateActions(); if (IsLoaded) Refresh(); }
     }
 }

@@ -393,7 +393,6 @@ public partial class MainWindow : Window
     {
         if (Host is null) return;
         Show(Processes);
-        Processes.Refresh();
     }
 
     private void NavClean_Checked(object sender, RoutedEventArgs e)

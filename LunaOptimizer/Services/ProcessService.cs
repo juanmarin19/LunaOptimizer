@@ -104,9 +104,32 @@ public static class ProcessService
     /// que no son apps y no tienen ventana. Ventana visible o no se muestra.
     private static bool EsAppVisible(int pid, HashSet<int> winPids) => winPids.Contains(pid);
 
-    public static List<ProcessInfo> GetProcesses(string filter = "", bool onlySafe = true, bool withIcons = true)
+    [DllImport("user32.dll")]
+    private static extern bool IsHungAppWindow(IntPtr window);
+
+    private static HashSet<int> HungPids()
+    {
+        var hung = new HashSet<int>();
+        EnumWindows((h, _) =>
+        {
+            if (IsWindowVisible(h) && IsHungAppWindow(h))
+            {
+                GetWindowThreadProcessId(h, out uint pid);
+                hung.Add((int)pid);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return hung;
+    }
+
+    public static List<ProcessInfo> GetProcesses(string filter = "", bool onlySafe = true, bool withIcons = true, bool snapshot = false)
     {
         var list = new List<ProcessInfo>();
+        using var self = Process.GetCurrentProcess();
+        int currentSession = self.SessionId;
+        string windowsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\";
+        var hung = snapshot ? HungPids() : null;
+        if (snapshot) { lock (CandadoCpu) MuestrearCpu(); }
         var winPids = onlySafe ? VisibleWindowPids() : null;
         foreach (var p in Process.GetProcesses())
         {
@@ -132,18 +155,34 @@ public static class ProcessService
             if (!string.IsNullOrWhiteSpace(filter) &&
                 !name.Contains(filter, StringComparison.OrdinalIgnoreCase))
             { try { p.Dispose(); } catch { } continue; }
+            long started = 0;
+            if (snapshot)
+            {
+                try
+                {
+                    started = p.StartTime.ToUniversalTime().Ticks;
+                    canKill &= p.SessionId == currentSession && p.SessionId != 0 && !NotAnApp(name)
+                        && path.Length > 0 && !path.StartsWith(windowsRoot, StringComparison.OrdinalIgnoreCase);
+                }
+                catch { canKill = false; }
+            }
             string status = "OK";
-            try { if (p.Responding == false) status = "No responde"; } catch { }
+            try
+            {
+                if (snapshot ? hung!.Contains(p.Id) : !p.Responding)
+                    status = "No responde";
+            }
+            catch { }
             BitmapSource? icon = null;
             if (withIcons && !string.IsNullOrEmpty(path))
                 icon = GetIconCached(path);
-            list.Add(new ProcessInfo { Pid = p.Id, Name = name, RamMB = ram, Status = status, Path = path, Icon = icon, CanKill = canKill, CpuPct = CpuDe(p.Id) });
+            list.Add(new ProcessInfo { Started = started, Pid = p.Id, Name = name, RamMB = ram, Status = status, Path = path, Icon = icon, CanKill = canKill, CpuPct = CpuDe(p.Id) });
             try { p.Dispose(); } catch { }
         }
         return list.OrderByDescending(x => x.RamMB).ToList();
     }
 
-    private static BitmapSource? GetIconCached(string exePath)
+    internal static BitmapSource? GetIconCached(string exePath)
     {
         if (_iconCache.TryGetValue(exePath, out var cached)) return cached;
         var bmp = IconHelper.Extract(exePath);
@@ -193,6 +232,8 @@ public static class ProcessService
     }
 
     private static readonly Dictionary<int, double> _cpuPct = new();
+
+    internal static bool HasSample(int pid) { lock (CandadoCpu) return _cpuPct.ContainsKey(pid); }
 
     internal static double CpuDe(int pid)
     {
