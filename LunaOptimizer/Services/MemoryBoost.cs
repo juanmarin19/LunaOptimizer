@@ -1,168 +1,123 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace LunaOptimizer.Services;
 
-/// Memoria en etapas, misma idea que RAMMap/CleanMem (codigo propio MIT,
-/// no copiado de GPL):
-///   1) EmptyWorkingSet por proceso, EN PARALELO (working set -> standby)
-///   2) working sets del sistema
-///   3) standby -> libre, lo que Task Manager cuenta como RAM libre
-///   4) cache de archivos
-/// La lista modificada (volcar paginas sucias a disco) quedo apagada por
-/// defecto: medi 3 s en un SSD y no libera RAM visible, solo I/O.
 public static class MemoryBoost
 {
     [DllImport("psapi.dll")]
-    private static extern bool EmptyWorkingSet(IntPtr hProcess);
-
-    /// Capea el working set en sus limites por defecto: sin esto, las paginas
-    /// recortadas vuelven a cargarse al instante cuando la app toca esa
-    /// memoria y el boost "no se nota". -1/-1 = limites por defecto del kernel.
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
-
-    /// Cache de archivos del sistema: -1/-1 vacia la cache (API documentada).
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetSystemFileCacheSize(IntPtr dwMinimumFileCacheSize, IntPtr dwMaximumFileCacheSize, int Flags);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
+    private static extern bool EmptyWorkingSet(SafeProcessHandle process);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr hObject);
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int pid);
 
-    [DllImport("ntdll.dll")]
-    private static extern int NtSetSystemInformation(int infoClass, ref int command, int length);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
 
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool LookupPrivilegeValue(string? lpSystemName, string lpName, out long lpLuid);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool AdjustTokenPrivileges(IntPtr tokenHandle, bool disableAllPrivileges,
-        ref TOKEN_PRIVILEGES newState, int bufferLength, IntPtr previousState, IntPtr returnLength);
-
-    private const uint TOKEN_QUERY = 0x0008;
-    private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
-    private const int SE_PRIVILEGE_ENABLED = 0x00000002;
-    private const int ERROR_NOT_ALL_ASSIGNED = 1300;
-    private const string SeProfileSingleProcess = "SeProfileSingleProcessPrivilege";
-
-    private const int SystemMemoryListInformation = 80;
-    private const int MemoryEmptyWorkingSets = 2;
-    private const int MemoryFlushModifiedList = 3;
-    private const int MemoryPurgeStandbyList = 4;
-
-    [StructLayout(LayoutKind.Sequential, Pack = 4)]
-    private struct TOKEN_PRIVILEGES
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static readonly HashSet<string> Media = new(StringComparer.OrdinalIgnoreCase)
     {
-        public int PrivilegeCount;
-        public long Luid;
-        public int Attributes;
+        "audiodg", "AudioSrv", "Discord", "Spotify", "SpotifyAB.SpotifyMusic", "vlc",
+        "mpv", "obs64", "obs32", "Teams", "ms-teams", "Zoom", "WhatsApp", "Telegram",
+        "chrome", "msedge", "firefox", "opera", "brave", "vivaldi", "msedgewebview2",
+        "Music.UI", "Video.UI", "MediaPlayer", "wmplayer", "SystemSettings", "ShellExperienceHost"
+    };
+
+    internal static bool Candidate(string name, int pid, int session, int currentSession,
+        long bytes, HashSet<int> visible, HashSet<int> audio, HashSet<string> excluded)
+        => session > 0 && session == currentSession && bytes >= 48L * 1024 * 1024
+           && !ProcessService.IsProtected(name, pid) && !Media.Contains(name)
+           && !visible.Contains(pid) && !audio.Contains(pid) && !excluded.Contains(name);
+
+    public static (int trimmed, long gainedMB, long usoAntesMB, long usoDespuesMB, string log, bool multimedia)
+        Boost(CancellationToken token = default)
+    {
+        Gate.Wait(token);
+        try { return Run(token); }
+        finally { Gate.Release(); }
     }
 
-    /// Volcar la lista modificada a disco. Apagado: cuesta segundos de I/O y no
-    /// se traduce en RAM libre (el kernel escribe esas paginas solo).
-    public static bool VolcarListaModificada { get; set; }
-
-    public static (int trimmed, long gainedMB, long usoAntesMB, long usoDespuesMB, string log, bool multimedia) Boost(bool forzar = false)
+    private static (int, long, long, long, string, bool) Run(CancellationToken token)
     {
-        var (totalBefore, freeBefore) = ProcessService.GetMemory();
-        long usoAntes = Math.Max(0, totalBefore - freeBefore);
+        var (total, free) = ProcessService.GetMemory();
+        long before = Math.Max(0, total - free);
         int trimmed = 0;
-        var log = new System.Text.StringBuilder();
-
-        // Solo se aborta con un juego/video A PANTALLA COMPLETA (ahi si se nota el
-        // tirón y, con decodificacion por hardware, puede colgar). El audio de fondo
-        // —musica, una pestaña sonando— ya no bloquea: PC Manager tambien libera
-        // memoria en ese caso y el usuario espera que el boton haga algo. Antes se
-        // abortaba por cualquier sonido y el boton parecia roto.
-        if (!forzar && MediaGuard.PantallaCompleta())
+        var timer = Stopwatch.StartNew();
+        (int, long, long, long, string, bool) Finish(string reason, bool blocked = false)
         {
-            log.AppendLine("Juego/video a pantalla completa: se omite la liberacion de RAM.");
-            GuardarLog(log.ToString());
-            return (0, 0, usoAntes, usoAntes, log.ToString(), true);
+            var (totalAfter, available) = ProcessService.GetMemory();
+            long after = Math.Max(0, totalAfter - available);
+            string log = $"RAM selectiva: {trimmed} procesos, {before} -> {after} MB, {timer.ElapsedMilliseconds} ms. {reason}";
+            GuardarLog(log);
+            return (trimmed, Math.Max(0, available - free), before, after, log, blocked && trimmed == 0);
         }
 
-        // Etapa 1 EN PARALELO: antes era un proceso por vez con 3 syscalls cada uno
-        // (300+ procesos en un equipo cargado). El kernel serializa lo que necesita;
-        // el resto se reparte entre hilos.
-        var reloj = System.Diagnostics.Stopwatch.StartNew();
-        var opciones = new ParallelOptions
+        if (MediaGuard.PantallaCompleta() || !MediaGuard.TrySessions(out var audio))
+            return Finish("Pantalla completa o audio no verificable.", true);
+
+        using var self = Process.GetCurrentProcess();
+        int session = self.SessionId;
+        var visible = ProcessService.VisibleWindowPids();
+        var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = new List<(Process App, long Size, TimeSpan Cpu)>();
+        var processes = Process.GetProcesses();
+        try
         {
-            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount * 2, 4, 16)
-        };
-        Parallel.ForEach(Process.GetProcesses(), opciones, p =>
-        {
-            try
+            // Proteger también los procesos auxiliares con el mismo nombre.
+            foreach (var p in processes)
             {
-                if (p.Id == Environment.ProcessId) return;
-                // lista compartida con la pestana de procesos (dwm, csrss, svchost, ...)
-                if (ProcessService.IsProtected(p.ProcessName, p.Id)) return;
-                if (EmptyWorkingSet(p.Handle))
-                {
-                    // Capping: sin esto el kernel recarga las paginas en cuanto
-                    // la app toca esa memoria y el boost no se nota.
-                    SetProcessWorkingSetSize(p.Handle, new IntPtr(-1), new IntPtr(-1));
-                    Interlocked.Increment(ref trimmed);
-                }
+                if (!visible.Contains(p.Id) && !audio.Contains(p.Id)) continue;
+                try { excluded.Add(p.ProcessName); } catch { }
             }
-            catch { }
-            finally { try { p.Dispose(); } catch { } }
-        });
+            foreach (var p in processes)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    if (!Candidate(p.ProcessName, p.Id, p.SessionId, session, p.WorkingSet64, visible, audio, excluded)) continue;
+                    if (p.PriorityClass is ProcessPriorityClass.High or ProcessPriorityClass.RealTime or ProcessPriorityClass.AboveNormal) continue;
+                    if (DateTime.Now - p.StartTime < TimeSpan.FromMinutes(1)) continue;
+                    candidates.Add((p, p.WorkingSet64, p.TotalProcessorTime));
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+            }
 
-        log.AppendLine($"Etapa 1 working set: {trimmed} procesos recortados ({reloj.ElapsedMilliseconds} ms)");
-        reloj.Restart();
-
-        // Las etapas del kernel necesitan SeProfileSingleProcessPrivilege; sin ella
-        // (app no elevada) se continuan igual y solo se informa el fallo.
-        bool privilegio = HabilitarPrivilegio(SeProfileSingleProcess);
-        // SetSystemFileCacheSize necesita SeIncreaseQuotaPrivilege (sin el, la
-        // etapa 5 falla siempre y se pierde 0,5-2 GB de cache de archivos).
-        HabilitarPrivilegio("SeIncreaseQuotaPrivilege");
-        string tag = privilegio ? "" : " (sin privilegio)";
-
-        // Etapa 2 (opcional): lista modificada (paginas sucias -> escritas -> standby).
-        if (VolcarListaModificada)
-        {
-            var (ok2, st2) = EjecutarComando(MemoryFlushModifiedList);
-            log.AppendLine($"Etapa 2 lista modificada: {(ok2 ? "OK" : $"fallo NTSTATUS=0x{st2:X8}")}{tag} ({reloj.ElapsedMilliseconds} ms)");
-            reloj.Restart();
+            if (candidates.Count == 0) return Finish("Sin candidatos.");
+            Task.Delay(500, token).GetAwaiter().GetResult();
+            long nextCheck = 0;
+            foreach (var (p, _, cpu) in candidates.OrderByDescending(c => c.Size))
+            {
+                token.ThrowIfCancellationRequested();
+                if (timer.ElapsedMilliseconds >= nextCheck)
+                {
+                    if (MediaGuard.PantallaCompleta() || !MediaGuard.TrySessions(out var now) || !now.IsSubsetOf(audio))
+                        return Finish("Cambio de actividad multimedia.", true);
+                    visible.UnionWith(ProcessService.VisibleWindowPids());
+                    nextCheck = timer.ElapsedMilliseconds + 150;
+                }
+                try
+                {
+                    // Abrir con QUERY_INFORMATION y SET_QUOTA, sin PROCESS_ALL_ACCESS.
+                    using var handle = OpenProcess(0x0400 | 0x0100, false, p.Id);
+                    if (handle.IsInvalid || p.HasExited || visible.Contains(p.Id)) continue;
+                    GetWindowThreadProcessId(GetForegroundWindow(), out int foreground);
+                    if (foreground == p.Id || p.TotalProcessorTime != cpu || p.MainWindowHandle != IntPtr.Zero) continue;
+                    if (!EmptyWorkingSet(handle)) continue;
+                    trimmed++;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { continue; }
+                Task.Delay(audio.Count > 0 ? 100 : 45, token).GetAwaiter().GetResult();
+            }
+            return Finish($"Evaluados: {candidates.Count}. Sesiones de audio protegidas: {audio.Count}.");
         }
-
-        // Etapa 3: working sets DEL SISTEMA (dwm, csrss, svchost...): es la
-        // lista que esta app no puede tocar por nombre porque son criticos.
-        var (ok3, st3) = EjecutarComando(MemoryEmptyWorkingSets);
-        log.AppendLine($"Etapa 3 working sets del sistema: {(ok3 ? "OK" : $"fallo NTSTATUS=0x{st3:X8}")}{tag} ({reloj.ElapsedMilliseconds} ms)");
-        reloj.Restart();
-
-        // Etapa 4: standby -> libre (lo que Task Manager cuenta como RAM libre).
-        var (ok4, st4) = EjecutarComando(MemoryPurgeStandbyList);
-        log.AppendLine($"Etapa 4 standby -> libre: {(ok4 ? "OK" : $"fallo NTSTATUS=0x{st4:X8}")}{tag} ({reloj.ElapsedMilliseconds} ms)");
-        reloj.Restart();
-
-        // Etapa 5: cache de archivos del sistema. API documentada; -1/-1 = sin limites.
-        bool ok5 = SetSystemFileCacheSize(new IntPtr(-1), new IntPtr(-1), 0);
-        log.AppendLine($"Etapa 5 cache de archivos: {(ok5 ? "OK" : "no soportada/fallo")}{tag} ({reloj.ElapsedMilliseconds} ms)");
-
-        // Re-leer despues de TODAS las etapas. (Sin GC.Collect: forzar un GC de
-        // nuestro propio heap no devuelve RAM del sistema y costaba 100-300 ms.)
-        var (totalAfter, freeAfter) = ProcessService.GetMemory();
-        long gained = Math.Max(0, freeAfter - freeBefore);
-        long usoDespues = Math.Max(0, totalAfter - freeAfter);
-
-        log.AppendLine($"RAM en uso: {usoAntes} MB -> {usoDespues} MB");
-        log.AppendLine($"RAM disponible: {freeBefore} MB -> {freeAfter} MB");
-        GuardarLog(log.ToString());
-        return (trimmed, gained, usoAntes, usoDespues, log.ToString(), false);
+        finally { foreach (var p in processes) p.Dispose(); }
     }
 
-    /// Deja constancia de las etapas en %LocalAppData%\LunaOptimizer\boost.log
-    /// (igual que tema.log: sirve para comprobar si el privilegio estuvo activo).
     private static void GuardarLog(string texto)
     {
         try
@@ -176,33 +131,4 @@ public static class MemoryBoost
     }
 
     /// Habilita un privilegio del token actual (la app ya corre elevada).
-    private static bool HabilitarPrivilegio(string nombre)
-    {
-        try
-        {
-            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, out var token))
-                return false;
-            try
-            {
-                if (!LookupPrivilegeValue(null, nombre, out var luid)) return false;
-                var tp = new TOKEN_PRIVILEGES { PrivilegeCount = 1, Luid = luid, Attributes = SE_PRIVILEGE_ENABLED };
-                bool ok = AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
-                // AdjustTokenPrivileges devuelve TRUE aunque NO haya asignado el
-                // privilegio: el error real es GetLastError() == 1300
-                // (ERROR_NOT_ALL_ASSIGNED). Sin comprobarlo, el log mentia y las
-                // etapas fallaban con NTSTATUS sin explicacion.
-                int err = Marshal.GetLastWin32Error();
-                return ok && err != ERROR_NOT_ALL_ASSIGNED;
-            }
-            finally { CloseHandle(token); }
-        }
-        catch { return false; }
-    }
-
-    /// NtSetSystemInformation(SystemMemoryListInformation, comando) -> (ok, NTSTATUS).
-    private static (bool ok, int status) EjecutarComando(int comando)
-    {
-        try { int st = NtSetSystemInformation(SystemMemoryListInformation, ref comando, 4); return (st >= 0, st); }
-        catch (Exception ex) { return (false, ex.HResult); }
-    }
 }

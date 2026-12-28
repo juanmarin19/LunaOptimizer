@@ -6,7 +6,7 @@ namespace LunaOptimizer.Views;
 
 /// <summary>
 /// Modo juego: en un solo clic cierra apps en segundo plano, libera RAM y
-/// purga las listas de memoria. Reutiliza CloseAllApps + MemoryBoost.Boost +
+/// recorta memoria de procesos inactivos. Reutiliza CloseAllApps + MemoryBoost.Boost +
 /// QuickCleanAsync: NO hay logica nueva, solo orquesta lo que ya existe.
 /// </summary>
 public partial class GamesView : UserControl

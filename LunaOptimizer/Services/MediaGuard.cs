@@ -26,14 +26,11 @@ public static class MediaGuard
     {
         if (!ProteccionActiva) return false;
         try { if (PantallaCompletaOD3D()) return true; } catch { }
-        try { if (PicoActual() > UmbralPico) return true; } catch { }
+        if (!TrySessions(out var sessions) || sessions.Count != 0) return true;
+        try { if (PicoActual() > UmbralPico) return true; } catch { return true; }
         return false;
     }
 
-    /// true solo si hay un juego o video a pantalla completa (la señal que de
-    /// verdad no conviene interrumpir). El audio de fondo NO bloquea el boost:
-    /// recortar working sets de apps de fondo no corta la musica, y PC Manager
-    /// tampoco se detiene por eso.
     public static bool PantallaCompleta()
     {
         if (!ProteccionActiva) return false;
@@ -58,9 +55,10 @@ public static class MediaGuard
         float pico = 0;
         object? meterObj = null;
         IMMDevice? dev = null;
+        IMMDeviceEnumerator? enumerator = null;
         try
         {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
             if (enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia, out dev) != 0 || dev is null)
                 return 0;
 
@@ -73,7 +71,7 @@ public static class MediaGuard
             {
                 if (meter.GetPeakValue(out float p) != 0) break;
                 if (p > pico) pico = p;
-                Thread.Sleep(40);
+                if (i < 2) Thread.Sleep(40);
             }
             return pico;
         }
@@ -81,6 +79,7 @@ public static class MediaGuard
         {
             if (meterObj is not null && Marshal.IsComObject(meterObj)) Marshal.ReleaseComObject(meterObj);
             if (dev is not null && Marshal.IsComObject(dev)) Marshal.ReleaseComObject(dev);
+            Release(enumerator);
         }
     }
 
@@ -112,8 +111,8 @@ public static class MediaGuard
      InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
-        int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
-        int GetDefaultAudioEndpoint(int dataFlow, int role,
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IDevices devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role,
             [MarshalAs(UnmanagedType.Interface)] out IMMDevice endpoint);
     }
 
@@ -121,7 +120,7 @@ public static class MediaGuard
      InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDevice
     {
-        int Activate(ref Guid iid, int clsCtx, IntPtr activationParams,
+        [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams,
             [MarshalAs(UnmanagedType.IUnknown)] out object iface);
     }
 
@@ -129,6 +128,97 @@ public static class MediaGuard
      InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioMeterInformation
     {
-        int GetPeakValue(out float peak);
+        [PreserveSig] int GetPeakValue(out float peak);
+    }
+
+    // Enumerar reproducción y captura, incluso en salidas secundarias y pausas
+    // entre muestras. Si una sesión no se puede atribuir, actuar con cautela.
+    internal static bool TrySessions(out HashSet<int> active)
+    {
+        active = new();
+        IMMDeviceEnumerator? source = null;
+        IDevices? devices = null;
+        try
+        {
+            source = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            if (source.EnumAudioEndpoints(2, 1, out devices) != 0) return false;
+            devices.GetCount(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                IMMDevice? device = null;
+                object? manager = null;
+                ISessions? sessions = null;
+                try
+                {
+                    devices.Item(i, out device);
+                    Guid id = typeof(ISessionManager).GUID;
+                    if (device.Activate(ref id, CLSCTX_ALL, IntPtr.Zero, out manager) != 0) return false;
+                    ((ISessionManager)manager).GetSessionEnumerator(out sessions);
+                    sessions.GetCount(out int n);
+                    for (int j = 0; j < n; j++)
+                    {
+                        object? session = null;
+                        try
+                        {
+                            sessions.GetSession(j, out session);
+                            var control = (IControl2)session;
+                            control.GetState(out int state);
+                            if (state != 1) continue;
+                            if (control.GetProcessId(out int pid) != 0 || pid <= 0) return false;
+                            active.Add(pid);
+                        }
+                        finally { Release(session); }
+                    }
+                }
+                finally { Release(sessions); Release(manager); Release(device); }
+            }
+            return true;
+        }
+        catch { return false; }
+        finally { Release(devices); Release(source); }
+    }
+
+    private static void Release(object? obj)
+    {
+        if (obj != null && Marshal.IsComObject(obj)) Marshal.ReleaseComObject(obj);
+    }
+
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDevices
+    {
+        void GetCount(out int count);
+        void Item(int index, out IMMDevice device);
+    }
+
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISessionManager
+    {
+        void GetAudioSessionControl();
+        void GetSimpleAudioVolume();
+        void GetSessionEnumerator(out ISessions sessions);
+    }
+
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISessions
+    {
+        void GetCount(out int count);
+        void GetSession(int index, [MarshalAs(UnmanagedType.IUnknown)] out object session);
+    }
+
+    [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IControl2
+    {
+        void GetState(out int state);
+        void GetDisplayName();
+        void SetDisplayName();
+        void GetIconPath();
+        void SetIconPath();
+        void GetGroupingParam();
+        void SetGroupingParam();
+        void RegisterAudioSessionNotification();
+        void UnregisterAudioSessionNotification();
+        void GetSessionIdentifier();
+        void GetSessionInstanceIdentifier();
+        [PreserveSig] int GetProcessId(out int pid);
     }
 }

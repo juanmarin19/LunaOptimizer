@@ -576,7 +576,7 @@ public partial class MainWindow : Window
             bool porRam = uso >= cfg.SmartBoostRamPct;
             bool porTemp = temp >= cfg.SmartBoostTempMB * 1048576L;
             if (!porRam && !porTemp) return;
-            if (MediaGuard.EstaActivo()) return;
+            if (await Task.Run(MediaGuard.EstaActivo)) return;
 
             _smartBusy = true;
             _ultimoSmart = DateTime.Now;

@@ -64,7 +64,7 @@ public static class TempCleaner
         }
         int files = 0; long bytes = 0;
         Parallel.ForEach(rutas,
-            new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 4, 16) },
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 3) },
             f =>
             {
                 long len = SizeOf(f);
@@ -185,7 +185,7 @@ public static class TempCleaner
 
     private static List<string>? _safeDirs;
 
-    /// Solo para pruebas de rendimiento: 0 = automatico (4-8 segun el equipo).
+    /// Solo para pruebas de rendimiento: 0 = automatico (1-4 segun el equipo).
     public static int HilosForzados { get; set; }
 
     /// Tamano del archivo, o -1 si no existe / es reparse / da error.
@@ -224,7 +224,7 @@ public static class TempCleaner
     /// TEMP con decenas de miles de archivos eso son cientos de miles de llamadas
     /// al sistema: se veia como "tarda una eternidad".
     /// Ahora: 1 stat por archivo (GetFileAttributesEx), 0 asignaciones en la
-    /// barrera de seguridad, borrado en paralelo (4-8 hilos) y sin verificar los
+    /// barrera de seguridad, borrado en paralelo (1-4 hilos) y sin verificar los
     /// archivos pequenos (File.Delete ya lanza si falla).
     internal static CleanResult Limpiar(IProgress<string>? progress, CancellationToken token, IEnumerable<string>? carpetas,
         IProgress<double>? avance = null, long totalBytes = 0)
@@ -246,7 +246,7 @@ public static class TempCleaner
         // miles de subcarpetas eso era la mayor parte del tiempo de la limpieza.
         var padres = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
-        int hilos = HilosForzados > 0 ? HilosForzados : Math.Clamp(Environment.ProcessorCount, 4, 8);
+        int hilos = multimedia ? 1 : HilosForzados > 0 ? HilosForzados : Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
         var opciones = new ParallelOptions { MaxDegreeOfParallelism = hilos, CancellationToken = token };
 
         // Se borra en lotes: la enumeracion queda en un solo hilo (pila, sin

@@ -14,6 +14,14 @@ grande para mejorar el rendimiento.
 
 ---
 
+## Mejora de memoria en 2.7.8
+
+Mejorar deja intactas la memoria en espera y la caché global de archivos. Busca
+procesos de la sesión actual sin ventanas visibles, con al menos 48 MB residentes,
+más de un minuto de vida y sin consumo de CPU detectado durante la muestra.
+Prioriza los más grandes. Si todos están activos, puede liberar 0 MB. Una aplicación
+recortada puede necesitar volver a cargar datos al reactivarse.
+
 ## Novedades de la versión 2.0
 
 | Antes (1.x) | Ahora (2.0) |
@@ -88,9 +96,7 @@ estas son las mecánicas que usa y que ahora tiene LunaOptimizer:
 
 [![Restos de una desinstalación](docs/restos.png)](docs/restos.png)
 
-Lo mismo que PC Manager ya hacía y se mantiene: Boost por etapas (working set → lista
-modificada → standby) vía `NtSetSystemInformation`, lista de procesos solo con apps que
-tienen ventana visible y lista protegida, y el árbol de limpieza con casillas.
+Se mantienen la lista de aplicaciones visibles, los procesos protegidos y el árbol de limpieza con casillas.
 
 ### Pantalla de limpieza estilo PC Manager (2.2)
 
@@ -139,7 +145,7 @@ Un TEMP de 30.000 archivos pasó de **~43 s a ~4 s**. Lo que se cambió:
 ## Descargar
 
 1. Entra en **[Releases](../../releases/latest)** y descarga el `.exe`
-   (**`LunaOptimizer-V2.4.1.exe`**).
+   (**`LunaOptimizer.exe`**).
 2. Doble clic → acepta el **UAC** (Windows pide permiso de administrador).
 3. Listo: no hay instalador, puedes dejarlo en el Escritorio o en una memoria USB.
 
@@ -160,7 +166,7 @@ Un TEMP de 30.000 archivos pasó de **~43 s a ~4 s**. Lo que se cambió:
 | Zona | Qué hace |
 | --- | --- |
 | **Banner superior** | Resume la última revisión de salud (puntuación y hace cuánto) y abre Protección. |
-| **Mejora de rendimiento** | Libera RAM en varias etapas (working set → lista modificada → standby → libre) y borra temporales de todos los usuarios. Muestra el uso de memoria y los temporales antes de pulsar **Mejorar**. |
+| **Mejora de rendimiento** | Recorta de a uno los procesos de fondo inactivos y borra temporales de todos los usuarios. Muestra el uso de memoria y los temporales antes de pulsar **Mejorar**. |
 | **Smart Boost** | Enlace de la tarjeta: activa o desactiva la optimización automática (se configura en Ajustes). |
 | **Cuatro tarjetas** | Revisión de salud, Procesos en curso, Limpieza profunda (uso del disco) y Arranque (tiempo real de arranque de Windows). |
 | **Limpieza rápida** | Como un reinicio sin reiniciar (pide confirmación): cierra tus aplicaciones abiertas, borra temporales y DNS y libera RAM. |
@@ -299,8 +305,10 @@ se tratan como éxito.
 - **SafetyGuard**: barrera de borrado que nunca toca raíces de disco, `System32`, `WinSxS`,
   controladores, carpetas de usuario completas, junctions/symlinks, binarios del sistema ni
   archivos modificados en los últimos 5 minutos.
-- **MediaGuard**: si hay vídeo, juego o música en curso no se libera RAM ni se borran cachés
-  de GPU, para no cortar la reproducción.
+- **MediaGuard**: detecta sesiones de reproducción y captura. Con audio activo, Mejorar
+  conserva los procesos de audio, evita el cierre opcional y limpia temporales con un
+  solo trabajador sin tocar cachés de GPU. En pantalla completa o si no se puede
+  verificar el audio, se omite el recorte de RAM.
 - **BrowserGuard**: dentro de los perfiles de navegador solo se permite la caché
   (`Cache`, `Code Cache`, `GPUCache`, `CacheStorage`, `cache2`…); historial, cookies,
   sesiones, contraseñas, `Local Storage`, `IndexedDB` y preferencias se rechazan, igual
@@ -312,9 +320,9 @@ se tratan como éxito.
 
 ## Preguntas frecuentes
 
-**¿Cierra mis programas?** La mejora de rendimiento y Smart Boost **no cierran nada**: solo
-liberan memoria y borran temporales. Solo se cierra lo que pulses en _Procesos_, _Modo juego_ o
-_Limpieza rápida_.
+**¿Cierra mis programas?** Smart Boost no cierra aplicaciones. Mejorar solo intenta
+cerrar las aplicaciones pesadas si activaste esa opción y no detecta multimedia.
+Procesos, Modo juego y Limpieza rápida sí pueden cerrar aplicaciones.
 
 **¿Es seguro?** Sí: no borra nada que no sean temporales, cachés marcadas por Winapp2.ini o la
 papelera, y nunca cierra procesos del sistema.
@@ -383,7 +391,7 @@ LunaOptimizer/
    ├─ StartupService.cs          apps de arranque y tiempo de arranque
    ├─ StorageService.cs          unidades, carpetas, archivos grandes, papelera
    ├─ SettingsStore.cs           ajustes en JSON
-   ├─ MemoryBoost.cs             liberación de RAM por etapas
+   ├─ MemoryBoost.cs             recorte selectivo de procesos inactivos
    ├─ TempCleaner.cs             temporales, caches, DNS
    ├─ DeepCleanService.cs        Winapp2.ini
    ├─ ProcessService.cs          procesos seguros de cerrar

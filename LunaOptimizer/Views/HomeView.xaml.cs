@@ -199,6 +199,8 @@ public partial class HomeView : UserControl
 
     private async void BtnBoost_Click(object sender, RoutedEventArgs e)
     {
+        if (_cts != null) return;
+        BtnQuickClean.IsEnabled = false;
         BtnBoost.IsEnabled = false;
         BarAct.Visibility = Visibility.Visible;
         BarAct.IsIndeterminate = false;
@@ -209,15 +211,19 @@ public partial class HomeView : UserControl
         try
         {
             // PC Manager tambien ofrece cerrar apps pesadas de fondo como parte del boost.
-            var pesadas = BoostApps.Detectar();
-            var aCerrar = ChkPesadas.IsChecked == true ? pesadas : new List<AppPesada>();
+            var token = _cts.Token;
+            var aCerrar = ChkPesadas.IsChecked == true
+                ? await Task.Run(() => MediaGuard.EstaActivo() ? new List<AppPesada>() : BoostApps.Detectar(), token)
+                : new List<AppPesada>();
+            token.ThrowIfCancellationRequested();
+            int cerradas = 0;
             if (aCerrar.Count > 0)
             {
                 TxtHint.Text = $"Cerrando {aCerrar.Count} app(s) pesadas...";
-                await Task.Run(() => BoostApps.Cerrar(aCerrar));
+                cerradas = await Task.Run(() => MediaGuard.EstaActivo() ? 0 : BoostApps.Cerrar(aCerrar).cerradas, token);
             }
 
-            var boost = await Task.Run(() => MemoryBoost.Boost());
+            var boost = await Task.Run(() => MemoryBoost.Boost(token), token);
             TxtHint.Text = "Borrando temporales...";
             var prog = new Progress<string>(s => TxtHint.Text = s);
             long totalTemps = await Task.Run(() => TempCleaner.MeasureTemp().bytes);
@@ -225,11 +231,11 @@ public partial class HomeView : UserControl
             var r = await TempCleaner.QuickCleanAsync(prog, _cts.Token, null, avance, totalTemps);
 
             TxtHint.Text = ResumenBoost(boost.trimmed, boost.multimedia, boost.usoAntesMB, boost.usoDespuesMB, r)
-                           + (aCerrar.Count > 0 ? $" · {aCerrar.Count} apps pesadas cerradas" : "")
+                           + (cerradas > 0 ? $" · {cerradas} apps pesadas cerradas" : "")
                            + $" ({DateTime.Now:HH:mm}).";
             _ = UpdatePesadasAsync();
             if (boost.multimedia)
-                _status($"Multimedia en curso: no se tocó la RAM. {r.FilesDeleted} temporales borrados.");
+                _status($"RAM protegida. {r.FilesDeleted} temporales borrados.");
             else
                 _status($"Mejora de rendimiento: RAM en uso {boost.usoAntesMB / 1024.0:F1} GB -> " +
                         $"{boost.usoDespuesMB / 1024.0:F1} GB, {r.FilesDeleted} temporales borrados.");
@@ -245,6 +251,7 @@ public partial class HomeView : UserControl
             BarAct.Visibility = Visibility.Collapsed;
             BarAct.IsIndeterminate = true;
             BtnCancel.Visibility = Visibility.Collapsed;
+            BtnQuickClean.IsEnabled = true;
             BtnBoost.IsEnabled = true;
         }
     }
@@ -286,7 +293,7 @@ public partial class HomeView : UserControl
     {
         string gpu = r.Multimedia ? " (sin caches de GPU)" : "";
         if (multimedia)
-            return "Multimedia en curso: no se tocó la RAM para no cortar el video/juego" +
+            return "RAM protegida por actividad multimedia o audio no verificable" +
                    $" · {r.FilesDeleted} temporales borrados{gpu} ({TempCleaner.FormatBytes(r.BytesFreed)})";
 
         long baja = Math.Max(0, usoAntesMB - usoDespuesMB);
@@ -300,6 +307,7 @@ public partial class HomeView : UserControl
 
     private async void BtnQuickClean_Click(object sender, RoutedEventArgs e)
     {
+        if (_cts != null) return;
         // Sin confirmacion: el boton "Limpiar" ejecuta la limpieza rapida directo.
         BtnQuickClean.IsEnabled = false;
         BtnBoost.IsEnabled = false;
