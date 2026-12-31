@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
 using LunaOptimizer.Models;
@@ -57,6 +58,80 @@ public static class ProcessService
         // motor de Defender y demas servicios que no conviene tocar
         "msmpeng", "sgrmbroker", "searchindexer", "spoolsv", "defendersessionhelper",
     };
+
+    // ================= WinRust (shell en Rust) =================
+    // WinRust reemplaza piezas del shell de Windows: barra de tareas (topbar),
+    // explorador y escritorio (rustyfiles / rust-explorer), buscador (rs-search),
+    // Administrador de tareas (rtaskmgr), herramientas (wintools, wiztree...).
+    // Si la Limpieza rapida los cerrara, el usuario se queda sin barra, escritorio
+    // ni explorador. Se detectan por CARPETA de instalacion (asi cubre cualquier
+    // componente, tambien los que agreguen las actualizaciones) y queda un respaldo
+    // por nombre para cuando no se puede leer la ruta del ejecutable.
+    private static readonly string[] WinRustCarpetas = ConstruirCarpetasWinRust();
+
+    private static string[] ConstruirCarpetasWinRust()
+    {
+        var carpetas = new List<string>();
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        void Agregar(string raiz, string sub)
+        {
+            if (string.IsNullOrEmpty(raiz)) return;
+            try
+            {
+                string dir = Path.TrimEndingDirectorySeparator(Path.Combine(raiz, sub));
+                carpetas.Add(dir + Path.DirectorySeparatorChar);
+            }
+            catch { }
+        }
+
+        // Componentes que WinRust instala en Program Files. Con carpeta explicita
+        // (y no solo la ruta base) para no confundir apps ajenas como RustDesk.
+        string[] enPf = { "WinRust", "topbar", "rtaskmgr", "rs-search", "rust-explorer",
+                          "rust-settings", "winrust-disk", "winrust-files", "wintools" };
+        foreach (var raiz in new[] { pf, pf86 })
+            foreach (var sub in enPf) Agregar(raiz, sub);
+
+        // Explorador (Velopack lo instala por usuario) y demas datos por usuario.
+        string[] enLocal = { "rustyfiles", "rustyfiles-dialog", "rustyfiles-addons", "rs-shell", "rs-search", "WinRust" };
+        foreach (var sub in enLocal) Agregar(local, sub);
+
+        return carpetas.ToArray();
+    }
+
+    // Nombres caracteristicos de los programas de WinRust (respaldo cuando la
+    // ruta no se puede leer). No van "rs" ni "Update" pelados: son demasiado
+    // genericos y protegerian procesos ajenos.
+    private static readonly HashSet<string> WinRustNombres = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "winrust", "winrust updater", "winrust-dev-dl",
+        "topbar", "reshell", "oxid-settings", "rusty-lyrics",
+        "rustyfiles", "rustyfiles-elevated", "rustyfiles-shellguard", "directlook",
+        "rust-explorer", "rs-shell", "rs-launcher",
+        "rtaskmgr-win32", "rs-du", "debloat",
+        "wintools", "rs-files", "wiztree",
+    };
+
+    /// true si el proceso es parte de WinRust: se protege de la Limpieza rapida
+    /// y de la lista de procesos (cerrarlo deja al usuario sin barra ni escritorio).
+    public static bool EsWinRust(string name, string path)
+    {
+        if (!string.IsNullOrEmpty(path))
+            foreach (var dir in WinRustCarpetas)
+                if (path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) return true;
+        return WinRustNombres.Contains(name);
+    }
+
+    /// Igual que EsWinRust resolviendo la ruta desde el PID.
+    public static bool EsWinRust(string name, int pid)
+    {
+        string path = "";
+        try { using var p = Process.GetProcessById(pid); path = p.MainModule?.FileName ?? ""; }
+        catch { }
+        return EsWinRust(name, path);
+    }
 
     // ConcurrentDictionary: GetProcesses corre en Task.Run y el refresco
     // "Auto 2s" puede solapar dos pasadas, asi que el acceso debe ser seguro.
@@ -148,7 +223,8 @@ public static class ProcessService
                 try { p.Dispose(); } catch { }
                 continue;
             }
-            bool canKill = !ProtectedNames.Contains(name) && p.Id != Environment.ProcessId;
+            bool canKill = !ProtectedNames.Contains(name) && p.Id != Environment.ProcessId
+                           && !EsWinRust(name, path);
             if (onlySafe &&
                 (!canKill || !EsAppVisible(p.Id, winPids!) || NotAnApp(name)))
             { try { p.Dispose(); } catch { } continue; }
@@ -256,7 +332,7 @@ public static class ProcessService
             var appNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in all)
             {
-                if (ProtectedNames.Contains(p.Name) || NotAnApp(p.Name)) continue;
+                if (ProtectedNames.Contains(p.Name) || NotAnApp(p.Name) || EsWinRust(p.Name, p.Path)) continue;
                 if (p.Pid != Environment.ProcessId && EsAppVisible(p.Pid, winPids))
                     appNames.Add(p.Name);
             }
@@ -291,7 +367,7 @@ public static class ProcessService
     /// apuntar a otro programa: por eso no se usan los de la lista.
     public static (int killed, int failed) KillGroup(ProcessGroup g)
     {
-        if (ProtectedNames.Contains(g.Name)) return (0, 0);
+        if (ProtectedNames.Contains(g.Name) || EsWinRust(g.Name, g.Path)) return (0, 0);
 
         // Igual que PC Manager: cierre ordenado y, si no responde, Job Object con
         // todo el arbol (asi no quedan hijos huerfanos).
@@ -310,10 +386,13 @@ public static class ProcessService
     {
         try
         {
-            string name;
+            string name, path;
             using (var p = Process.GetProcessById(pid))
             {
                 name = p.ProcessName;
+                try { path = p.MainModule?.FileName ?? ""; } catch { path = ""; }
+                if (EsWinRust(name, path))
+                    return (false, $"Protegido: {name} es parte del shell de WinRust.");
                 if (IsProtected(name, pid))
                     return (false, $"Protegido: no se puede cerrar {name} del sistema.");
             }
@@ -348,6 +427,7 @@ public static class ProcessService
         string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 
         var targets = new List<Process>();
+        int winRust = 0;
         foreach (var p in Process.GetProcesses())
         {
             try
@@ -357,6 +437,9 @@ public static class ProcessService
                 if (p.SessionId != mySession) { p.Dispose(); continue; }
                 string path;
                 try { path = p.MainModule?.FileName ?? ""; } catch { path = ""; }
+                // WinRust es el shell (barra, escritorio, explorador): no se cierra
+                // en la Limpieza rapida. Se cuenta para avisarlo en el progreso.
+                if (EsWinRust(name, path)) { winRust++; p.Dispose(); continue; }
                 if (string.IsNullOrEmpty(path) ||
                     path.StartsWith(winDir, StringComparison.OrdinalIgnoreCase))
                 { p.Dispose(); continue; }
@@ -364,7 +447,9 @@ public static class ProcessService
             }
             catch { try { p.Dispose(); } catch { } }
         }
-        progress?.Report($"Cerrando aplicaciones ({targets.Count} procesos)...");
+        progress?.Report(winRust > 0
+            ? $"Cerrando aplicaciones ({targets.Count} procesos; WinRust protegido: {winRust})..."
+            : $"Cerrando aplicaciones ({targets.Count} procesos)...");
 
         // 1) aviso de cierre ordenado a las que tienen ventana
         foreach (var p in targets)

@@ -172,6 +172,10 @@ public static class AppCloser
             try
             {
                 using var p = Process.GetProcessById(pid);
+                // WinRust reemplaza al shell (barra, escritorio, explorador): si se
+                // cerrara, el usuario se queda sin interfaz. Se rechaza el pedido.
+                if (ProcessService.EsWinRust(p.ProcessName, pid))
+                    return new CierreResultado(0, 0, 0, $"{p.ProcessName} es parte de WinRust (shell): no se cierra.");
                 if (ProcessService.IsProtected(p.ProcessName, pid))
                     return new CierreResultado(0, 0, 0, $"{p.ProcessName} es un proceso del sistema: no se cierra.");
             }
